@@ -9,7 +9,9 @@ dotnet run --project src/LolAi.Windows -- --live     # app + live overlay (borde
 dotnet run --project src/LolAi.Windows               # app only
 ```
 
-Live overlay ([docs/LIVE_OVERLAY.md](docs/LIVE_OVERLAY.md)): when the augment cards appear, it shows **推荐** with short reasons at the top-right of the game. Press **Alt+Shift+1/2/3** to record the card you took; Alt+Shift+F10 closes the overlay. To get real AI picks, select OpenAI and tick consent in the app first; otherwise the free rule-based demo ranks the cards.
+Live overlay ([docs/LIVE_OVERLAY.md](docs/LIVE_OVERLAY.md)): when the augment cards appear, it shows **推荐** with short reasons at the top-right of the game, plus **出装建议** (next 3 items). Press **Alt+Shift+1/2/3** to record the card you took, Alt+Shift+I to refresh items, and Alt+Shift+F10 to close the overlay.
+
+No SDK needed: `powershell -ExecutionPolicy Bypass -File scripts\publish.ps1` builds a self-contained `publish\LolAi.Windows.exe` and prints its SHA-256. To get real AI picks, select OpenAI and tick consent in the app first; otherwise the free rule-based demo ranks the cards.
 
 The offline window:
 
@@ -38,7 +40,7 @@ dotnet run --project src/LolAi.AiProbe                                          
 ## Tests
 
 ```powershell
-dotnet run --project src/LolAi.Tests              # 47 unit/integration/synthetic-OCR/live tests; fake providers, no network
+dotnet run --project src/LolAi.Tests              # 53 unit/integration/synthetic-OCR/live/item tests; fake providers, no network
 dotnet run --project src/LolAi.Probe -- --self-test
 dotnet run --project src/LolAi.OcrProbe -- --self-test
 dotnet build src/LolAi.Windows -c Release; src\LolAi.Windows\bin\Release\net10.0-windows10.0.19041.0\LolAi.Windows.exe --smoke-test smoke.png
@@ -57,7 +59,7 @@ OCR tests are reported as SKIP when the Simplified Chinese OCR capability is not
 | Integrated WPF app | Implemented; UI smoke test drives demo → analysis → cache → record |
 | Static overlay | Demo only (unchanged); no window tracking yet |
 | Live overlay: augment detection + recommendation | Implemented; tested with synthetic frames and a stand-in game window. **Not yet run in a real game.** |
-| Live item recommendations | Not built yet (TODO.md P0.5 step 4) |
+| Item recommendations (live + offline) | Implemented; rule pre-filter over Data Dragon map-12 items, provider ranks 3. Mayhem-specific shop list not available from Riot data. |
 
 ## Known blockers
 

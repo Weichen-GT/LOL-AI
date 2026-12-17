@@ -134,7 +134,8 @@ internal sealed class LiveWindowSource(LiveClient client, Func<IntPtr> overlayHa
     {
         var hwnd = GameWindow.Find();
         if (!GameWindow.TryGetClientRect(hwnd, out var rect)) return Task.FromResult<GameFrame?>(null);
-        var foreground = GameWindow.IsForeground(hwnd, overlayHandle());
+        // Dev stand-in (LOLAI_LIVE_FAKE_GAME): Windows may refuse to focus a background-launched window.
+        var foreground = GameWindow.IsForeground(hwnd, overlayHandle()) || !string.IsNullOrWhiteSpace(FakeChampion);
         // Only capture while the game is in front, so other windows are never captured.
         if (!foreground) return Task.FromResult<GameFrame?>(new GameFrame(new PixelImage(1, 1, [0, 0, 0, 255]), rect, false));
         return Task.FromResult<GameFrame?>(new GameFrame(GameWindow.Capture(rect), rect, true));

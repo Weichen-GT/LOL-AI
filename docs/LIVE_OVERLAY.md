@@ -12,9 +12,12 @@ Or click **开启实时悬浮框** in the app. The overlay uses the analysis pro
 2. While the League window (`League of Legends` process) is in front, its client area is copied from the screen about once a second. Unchanged frames are skipped using a 32x18 thumbnail comparison. Otherwise the existing recognizer looks for augment card titles.
 3. Cards count only when every visible card is recognized confidently. A new set opens a round; a changed set while the screen stays open is a reroll of the same round. Every new or rerolled set triggers one automatic analysis, limited by the per-game budget and the result cache.
 4. The overlay sits at the top-right of the game client area, about 12 % down. It shows **推荐** (the top-ranked card and the reason), each card's rank and a short synergy or trade-off line, and warnings. It is click-through, never takes focus, is hidden while the game is not in front, and is excluded from screen capture where Windows supports it.
-5. The app cannot see which card you picked. Press **Alt+Shift+1/2/3** to record it. Unrecorded rounds make later analyses say that history is incomplete.
+5. **出装建议**: the next 3 items, chosen from the map-12 completed items. Candidates are pre-filtered by your role, the enemy damage profile, your augments and your ultimate preference. Advice refreshes automatically when the enemies, your completed items or your recorded augments change; Alt+Shift+I forces a refresh. It has its own per-game request budget and cache.
+6. The app cannot see which card you picked. Press **Alt+Shift+1/2/3** to record it. Unrecorded rounds make later analyses say that history is incomplete.
 
-Hotkeys: Alt+Shift+1/2/3 record the pick · Alt+Shift+S save the current game frame to `Pictures\LolAi` (local only; useful for calibration) · Alt+Shift+F10 close the overlay.
+A screen counts as an augment selection only when at least 2 card titles are found in the middle band of the window, so a single augment name in a tooltip or scoreboard is ignored. Status lines are written to `%LOCALAPPDATA%\LolAi\live.log` (no player names or images) for troubleshooting.
+
+Hotkeys: Alt+Shift+1/2/3 record the pick · Alt+Shift+I refresh items · Alt+Shift+S save the current game frame to `Pictures\LolAi` (local only; useful for calibration) · Alt+Shift+F10 close the overlay.
 
 ## Requirements and limits
 
@@ -26,7 +29,7 @@ Hotkeys: Alt+Shift+1/2/3 record the pick · Alt+Shift+S save the current game fr
 ## Verification status
 
 - Unit and integration tests (`LolAi.Tests`) drive the controller with synthetic frames. Covered: detect → analyze → reroll → close → hotkey record → next round → new-game reset; non-Mayhem and no-game cases; the TLS root check.
-- Checked on Windows 11 at 3440x1440 against a stand-in game window showing a synthetic screenshot: real BitBlt capture, foreground detection, top-right placement, recognition, rule recommendation and the Alt+Shift+1 hotkey all worked. Commands used:
+- Checked on Windows 11 at 3440x1440 against a stand-in game window showing a synthetic screenshot: real BitBlt capture, top-right placement, recognition, rule recommendation, item advice with icons, and the Alt+Shift+1 hotkey all worked. Commands used:
   ```powershell
   $env:LOLAI_GAME_PROCESS="LolAi.Windows"; $env:LOLAI_LIVE_FAKE_GAME="Ashe"; $env:LOLAI_OVERLAY_CAPTURABLE="1"
   dotnet run --project src/LolAi.Windows -- --live

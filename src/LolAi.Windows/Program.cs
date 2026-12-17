@@ -30,7 +30,7 @@ public static class Program
             var image = new System.Windows.Media.Imaging.BitmapImage(new Uri(Path.GetFullPath(args[1])));
             var fake = new Window
             {
-                Title = "Fake game (synthetic)", WindowStyle = WindowStyle.None, ResizeMode = ResizeMode.NoResize,
+                Title = "Fake game (synthetic)", WindowStyle = WindowStyle.None, ResizeMode = ResizeMode.NoResize, Topmost = true,
                 Left = 0, Top = 0, Width = image.PixelWidth, Height = image.PixelHeight,
                 Content = new System.Windows.Controls.Image { Source = image, Stretch = System.Windows.Media.Stretch.Fill }
             };

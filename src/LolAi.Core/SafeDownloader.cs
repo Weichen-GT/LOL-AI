@@ -12,7 +12,7 @@ public sealed class SafeDownloader(HttpClient http)
     static readonly (string Host, Regex Path)[] Allowed =
     [
         ("ddragon.leagueoflegends.com", new(@"^/(realms/na\.json|cdn/\d+\.\d+\.\d+/(data/[a-z]{2}_[A-Z]{2}/[A-Za-z0-9_]+(/[A-Za-z0-9_]+)?\.json|img/(champion|item)/[A-Za-z0-9_]+\.png))$")),
-        ("raw.communitydragon.org", new(@"^/\d+\.\d+/(content-metadata\.json|game/maps/modespecificdata/kiwi\.bin\.json|game/[a-z]{2}_[a-z]{2}/data/menu/en_us/lol\.stringtable\.json|plugins/rcp-be-lol-game-data/global/(default|[a-z]{2}_[a-z]{2})/v1/(cherry-augments|augment-lists)\.json|game/assets/ux/(cherry|kiwi)/augments/icons/[a-z0-9_]+\.png)$"))
+        ("raw.communitydragon.org", new(@"^/\d+\.\d+/(content-metadata\.json|game/maps/modespecificdata/kiwi\.bin\.json|game/[a-z]{2}_[a-z]{2}/data/menu/en_us/lol\.stringtable\.json|game/data/characters/[a-z0-9]+/[a-z0-9]+\.bin\.json|plugins/rcp-be-lol-game-data/global/(default|[a-z]{2}_[a-z]{2})/v1/(cherry-augments|augment-lists)\.json|game/assets/ux/(cherry|kiwi)/augments/icons/[a-z0-9_]+\.png)$"))
     ];
 
     public static bool IsAllowed(Uri uri) =>

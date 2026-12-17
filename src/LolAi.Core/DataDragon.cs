@@ -4,7 +4,9 @@ using System.Text.RegularExpressions;
 namespace LolAi.Core;
 
 public sealed record ChampionRef(string Key, int NumericId, string Name, string Title, string[] Tags);
-public sealed record UltimateInfo(string Name, string Cooldown, int? MaxCharges, string Description);
+// Charge data (per rank 1..3) comes from the champion's CommunityDragon bin for the same patch.
+public sealed record UltimateInfo(string Name, string Cooldown, int? MaxCharges, string Description,
+    int[]? ChargesByRank = null, double[]? RechargeByRank = null);
 public sealed record ItemRef(int Id, string? Name, bool Verified);
 
 // Completed-item facts from Data Dragon (patch + locale), used as recommendation candidates.
@@ -95,8 +97,36 @@ public sealed partial class DataDragon(SafeDownloader downloader, string root)
         var r = spells[3];
         int? charges = r.TryGetProperty("maxammo", out var ammo) && int.TryParse(ammo.GetString(), out var a) && a > 0 ? a : null;
         var desc = HtmlTag().Replace(r.GetProperty("description").GetString() ?? "", "");
-        return new(r.GetProperty("name").GetString() ?? "R", r.GetProperty("cooldownBurn").GetString() ?? "?",
+        var info = new UltimateInfo(r.GetProperty("name").GetString() ?? "R", r.GetProperty("cooldownBurn").GetString() ?? "?",
             charges, desc.Length > 160 ? desc[..160] + "…" : desc);
+        if (charges is null) return info;
+        try { return await WithChargesAsync(info, championKey, ct); }
+        catch (Exception e) when (!ct.IsCancellationRequested && e is HttpRequestException or InvalidDataException or JsonException or KeyNotFoundException or InvalidOperationException)
+        { return info; }   // charge recovery stays unknown rather than guessed
+    }
+
+    // Charge-based ultimates (e.g. Teemo R): Data Dragon's cooldown is a cast lockout, not recovery.
+    // Reads mMaxAmmo / mAmmoRechargeTime (index 1..3 = rank 1..3) from the patch's champion bin.
+    async Task<UltimateInfo> WithChargesAsync(UltimateInfo info, string championKey, CancellationToken ct)
+    {
+        var lower = championKey.ToLowerInvariant();
+        var patch = string.Join('.', Version.Split('.').Take(2));
+        using var doc = JsonDocument.Parse(await downloader.GetCachedAsync(
+            new($"https://raw.communitydragon.org/{patch}/game/data/characters/{lower}/{lower}.bin.json"),
+            CachePath($"bin-{lower}.json"), 1 << 24, ct));
+        var root = doc.RootElement;
+        var record = root.EnumerateObject().First(p => p.Value.ValueKind == JsonValueKind.Object &&
+            p.Value.TryGetProperty("__type", out var t) && t.GetString() == "CharacterRecord").Value;
+        var names = record.GetProperty("spellNames");
+        if (names.GetArrayLength() < 4) return info;
+        var spellPath = $"Characters/{championKey}/Spells/{names[3].GetString()}";
+        var spell = root.EnumerateObject().First(p => p.Name.Equals(spellPath, StringComparison.OrdinalIgnoreCase)).Value.GetProperty("mSpell");
+        static double[]? Ranks(JsonElement spell, string key) =>
+            spell.TryGetProperty(key, out var arr) && arr.ValueKind == JsonValueKind.Array && arr.GetArrayLength() >= 4
+                ? [.. arr.EnumerateArray().Skip(1).Take(3).Select(x => x.GetDouble())] : null;
+        var maxAmmo = Ranks(spell, "mMaxAmmo");
+        var recharge = Ranks(spell, "mAmmoRechargeTime");
+        return info with { ChargesByRank = maxAmmo?.Select(x => (int)x).ToArray(), RechargeByRank = recharge };
     }
 
     public string? IconPath(string kind, string file) =>

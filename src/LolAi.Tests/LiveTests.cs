@@ -87,6 +87,7 @@ internal static class LiveTests
             var reroll = await Frame("r1b", "ARAM_UltimateRevolution", "ARAM_StuckInHereWithMe", "ARAM_CelestialBody");
             var empty = await Frame("empty");
             var round2 = await Frame("r2", "ARAM_ItsCritical", "ARAM_WithHaste", "ARAM_ThreadtheNeedle");
+            var single = await Frame("single", "ARAM_ItsCritical");
 
             await T.Case("live controller: detect, analyze, reroll, close, confirm by hotkey, next round", async () =>
             {
@@ -125,6 +126,9 @@ internal static class LiveTests
                 source.Frame = empty;
                 await Tick();
                 await Tick();
+                source.Frame = single;
+                await Tick();
+                T.Check(live.Session!.Snapshot().OpenRound == 1, "a lone matching title (e.g. HUD tooltip) never opens a round");
                 T.Check(view.Last!.Status.Contains("已关闭"), "screen closed: " + view.Last.Status);
                 T.Check(live.ConfirmChoice(1) && live.Session!.Snapshot().Confirmed.Single().Id == "ARAM_UltimateRevolution", "hotkey records pick");
                 await Tick();

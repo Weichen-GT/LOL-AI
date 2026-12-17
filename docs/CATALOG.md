@@ -12,14 +12,16 @@
 | Client names/rarity/tags | `https://raw.communitydragon.org/16.24/plugins/rcp-be-lol-game-data/global/{zh_my,zh_cn,default}/v1/cherry-augments.json` |
 | Icons | `https://raw.communitydragon.org/16.24/game/assets/ux/{cherry,kiwi}/augments/icons/<name>.png` |
 | Champions/items | `https://ddragon.leagueoflegends.com/cdn/16.24.1/data/zh_MY/{champion,item}.json`, `champion/<Key>.json` |
+| Ultimate charges | `https://raw.communitydragon.org/16.24/game/data/characters/<key>/<key>.bin.json` (`mMaxAmmo`, `mAmmoRechargeTime`; e.g. Teemo R 3/4/5 charges, 35/30/25 s) |
 
 ## Findings
 
 - **The NA client's Simplified Chinese is `zh_MY`, not `zh_CN`.** The supplied fixture titles 终极无阻 and 赴险如夷 do not exist in zh_CN (there: 终极不可阻挡 / 魔法转物理). They match zh_MY exactly: `ARAM_UltimateUnstoppable` (platform ID 1112) and `ARAM_escAPADe` (1206). The catalog uses zh_MY as the primary locale, with zh_CN and en_US as aliases for matching and manual search.
 - **Arena and Mayhem tables differ.** For example, Ultimate Unstoppable lasts 2 s in the Arena export (`cdragon/arena/zh_cn.json`) but 3 s in the Mayhem `RootSpell` data values. Effects are therefore resolved only from `kiwi.bin.json` spell values, never from Arena tables. Mayhem augments use their own IDs (`ARAM_*`, platform 1xxx), distinct from the Arena IDs.
-- 16.24 KIWI: 239 augments with `AugmentData` (the 5 listed Pentakill guest-of-honor entries have none and are excluded, with a note). All 239 have names and descriptions. 158 have every numeric placeholder resolved. The rest show `?` and list their unresolved values: calculations, level-scaled values, or `{{Spellname}}` templates. These are marked `effectComplete=false` in analysis input.
+- 16.24 KIWI: 239 augments with `AugmentData` (the 5 listed Pentakill guest-of-honor entries have none and are excluded, with a note). All 239 have names and descriptions. **233 have every value resolved** (schema v2). Values are resolved from the mode spell's constant data values and from its `mSpellCalculations`: constants, data values, multipliers, level interpolation and breakpoints, stat ratios, and melee/ranged splits. Names CommunityDragon could not reverse are written as FNV-1a hashes `{xxxxxxxx}` and are matched by hashing the placeholder name. `{{ Item_Keyword_* }}` templates resolve via the stringtable, and the per-champion `SpellName` becomes "某技能". The remaining 6 (quest requirements, one damage formula) show `?` and are marked `effectComplete=false`.
 - One duplicate zh_MY title: 坚定不移 = `SteadfastPresence` and `TitansPulse`. Recognition reports it as ambiguous and requires manual confirmation.
 - Data Dragon `zh_MY` contains mode item 220013 (name shared with a standard item). Raw IDs are preserved. A shared name is not treated as proof of identical effects.
+- Items: neither Data Dragon nor the KIWI bin contains a Mayhem-specific shop list. Item recommendations use Data Dragon items enabled on map 12 (Howling Abyss): 4-digit, purchasable, legendary (>= 2200 gold, builds into nothing) plus tier-2 boots. 6-digit mode variants (e.g. 22xxxx, 77xxxx) are excluded from candidates.
 
 ## Implementation
 

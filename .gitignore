@@ -10,3 +10,4 @@ captures/
 *.local.json
 *.pfx
 *.pem
+publish/

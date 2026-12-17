@@ -35,7 +35,17 @@ internal static class ItemTests
           "Brand":{"key":"63","name":"布兰德","title":"x","tags":["Mage"]},
           "Lux":{"key":"99","name":"拉克丝","title":"x","tags":["Mage","Support"]},
           "Zyra":{"key":"143","name":"婕拉","title":"x","tags":["Mage","Support"]},
-          "Malphite":{"key":"54","name":"墨菲特","title":"x","tags":["Tank","Fighter"]}}}
+          "Malphite":{"key":"54","name":"墨菲特","title":"x","tags":["Tank","Fighter"]},
+          "Teemo":{"key":"17","name":"提莫","title":"x","tags":["Marksman","Mage"]}}}
+        """;
+
+    // SYNTHETIC Data Dragon detail + CommunityDragon bin for a charge-based ultimate.
+    const string TeemoDetail = """
+        {"data":{"Teemo":{"spells":[{},{},{},{"name":"毒性陷阱","cooldownBurn":"0.25","maxammo":"3","description":"<b>蘑菇</b>"}]}}}
+        """;
+    const string TeemoBin = """
+        {"Characters/Teemo/CharacterRecords/Root":{"__type":"CharacterRecord","spellNames":["TeemoQAbility/TeemoQ","W","E","TeemoRAbility/TeemoR"]},
+         "Characters/Teemo/Spells/TeemoRAbility/TeemoR":{"mSpell":{"cooldownTime":[0.25,0.25,0.25,0.25],"mMaxAmmo":[3,3,4,5,3],"mAmmoRechargeTime":[0,35,30,25,0]}}}
         """;
 
     public static async Task<DataDragon> SyntheticDataDragon(string root)
@@ -45,6 +55,8 @@ internal static class ItemTests
             var p = req.RequestUri!.AbsolutePath;
             if (p.EndsWith("/item.json")) return Task.FromResult(FakeHttp.Json(ItemsJson));
             if (p.EndsWith("/champion.json")) return Task.FromResult(FakeHttp.Json(ChampionsJson));
+            if (p.EndsWith("/champion/Teemo.json")) return Task.FromResult(FakeHttp.Json(TeemoDetail));
+            if (p == "/16.24/game/data/characters/teemo/teemo.bin.json") return Task.FromResult(FakeHttp.Json(TeemoBin));
             throw new HttpRequestException("not served in tests: " + p);
         }));
         var dd = new DataDragon(new SafeDownloader(http), root);
@@ -67,6 +79,19 @@ internal static class ItemTests
                 T.Check(ids.SequenceEqual([3006, 3031, 3046, 3065, 3071, 3089, 3156, 3158]), string.Join(",", ids));
                 T.Equal("75 物理攻击，25% 暴击机率", dd.CompletedItem(3031)!.Stats, "stats text");
                 T.Check(dd.FindChampion("Ashe")!.Tags.SequenceEqual(["Marksman", "Support"]), "champion tags");
+            });
+
+            await T.Case("ultimate charges: Teemo recharge per rank from champion bin; estimate uses recharge, not lockout", async () =>
+            {
+                var ult = await dd.UltimateAsync("Teemo", default);
+                T.Check(ult is { MaxCharges: 3 } && ult.ChargesByRank!.SequenceEqual([3, 4, 5]) && ult.RechargeByRank!.SequenceEqual([35.0, 30, 25]), "charges/recharge");
+                var s = new AugmentSession(c.Version, "Teemo", true);
+                s.ObserveOptions(1, ["ARAM_UltimateRevolution"]);
+                var ctx = AnalysisContext.Build(c, s.Snapshot(), new("Teemo", "提莫", ult), 11, [], [], [], null, null,
+                    new ChampionStats(20, null, null, null, null, null, null, null, null), 2);
+                T.Check(ctx.UltimateCooldownEstimate()!.StartsWith("每层充能约25秒，最多4层"), ctx.UltimateCooldownEstimate()!);
+                var json = ctx.ToPromptJson();
+                T.Check(json.Contains("\"rechargeSecondsByRank\":\"35/30/25\"") && !json.Contains("\"cooldown\":\"0.25\""), json);
             });
 
             await T.Case("items: rule scoring by role, enemy damage profile, augments, preference, ownership", () =>

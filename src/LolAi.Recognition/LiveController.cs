@@ -23,7 +23,10 @@ public sealed record LiveViewState(bool Visible, PixelRect? GameRect, string Hea
     string? Recommendation, string? Basis, string[] Warnings, bool Busy, int? Round,
     ItemPick[]? Items = null, string? ItemStatus = null);
 
-public sealed record LiveOptions(bool RequireMayhem = true, TimeSpan? GamePollInterval = null, TimeSpan? RecognizeInterval = null)
+// MinCards and the vertical band guard against HUD text (tooltips, scoreboard) that happens to
+// match an augment title: the selection screen shows several cards across the middle of the window.
+public sealed record LiveOptions(bool RequireMayhem = true, TimeSpan? GamePollInterval = null, TimeSpan? RecognizeInterval = null,
+    int MinCards = 2, double BandTop = 0.25, double BandBottom = 0.8)
 {
     public TimeSpan GamePoll => GamePollInterval ?? TimeSpan.FromSeconds(2);
     public TimeSpan Recognize => RecognizeInterval ?? TimeSpan.FromSeconds(2.5);
@@ -104,6 +107,10 @@ public sealed class LiveController(ILiveSource source, ILiveView view, Screensho
 
         var report = await Task.Run(() => recognizer.RecognizeAsync(frame.Pixels, catalog, icons, ct), ct);
         LastReport = report;
+        var inBand = report.Cards.Where(c => c.TitleBounds.CenterY >= report.Height * options.BandTop &&
+            c.TitleBounds.CenterY <= report.Height * options.BandBottom).ToArray();
+        if (inBand.Length < options.MinCards) report = report with { Cards = [] };
+        else if (inBand.Length != report.Cards.Length) report = report with { Cards = inBand };
         var confident = report.Cards.Where(c => c.Status == CardStatus.Recognized && c.Match.Single is not null).Select(c => c.Match.Single!.Id).ToArray();
         var partial = report.Cards.Length > 0 && confident.Length != report.Cards.Length;
         var distinct = confident.Distinct(StringComparer.Ordinal).Count() == confident.Length;
@@ -133,7 +140,9 @@ public sealed class LiveController(ILiveSource source, ILiveView view, Screensho
             itemAdvice = null;
             itemStatus = null;
         }
-        status = tracker.ScreenVisible ? status : "对局中 · 等待海克斯选择界面";
+        // Keep round-specific prompts (e.g. "press Alt+Shift+1/2/3") until something else replaces them.
+        if (newGame || status.StartsWith("本地对局 API") || status.StartsWith("等待对局") || status.StartsWith("无法确定"))
+            status = "对局中 · 等待海克斯选择界面";
     }
 
     void HandleEvent(LiveEvent ev, CancellationToken ct)

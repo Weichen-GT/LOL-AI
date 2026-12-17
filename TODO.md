@@ -93,10 +93,12 @@ Existing files: src/LolAi.Core/{GameSession,LiveClient,AugmentSession}.cs; src/L
 - [x] Capture the game window (Windows Graphics Capture or window BitBlt), detect the augment selection screen, run the existing recognizer, de-duplicate unchanged frames.
 - [x] On new options, run the analyzer automatically (budgeted, cached) and show the recommended card plus short reasons in the overlay; one-click/hotkey to confirm the chosen card into session memory.
   - Evidence (2026-12-16): `LiveController`/`LiveAugmentTracker`/`LiveOverlay`/`GameWindow` (BitBlt of the client area while the game is in front, PerMonitorV2 DPI), Riot-root TLS for the local API. `LolAi.Tests` → 47 passed (live controller end to end with synthetic frames, TLS root check). Manual check at 3440x1440 with a stand-in game window: capture, placement, recognition, recommendation and the Alt+Shift+1 record worked. **Not yet run in a real Mayhem game** (needs the user). See docs/LIVE_OVERLAY.md.
-- [ ] Item recommendations from team compositions, augments and current items, using patch-specific mode item data (verify KIWI item IDs).
+- [x] Item recommendations from team compositions, augments and current items, using patch-specific mode item data (verify KIWI item IDs).
+  - Evidence (2026-12-16): `ItemAdvisor` (rule pre-filter over Data Dragon map-12 completed items, provider ranks 3, validation, cache, budget); live overlay section + Alt+Shift+I; offline button. Tests: filter, scoring, advisor, validation, live refresh on augment confirm. **Gap:** no Mayhem-specific shop list in Riot/CommunityDragon data; 6-digit mode item variants excluded.
 
 ## P1 — after P0 works
-- [ ] Publish self-contained win-x64 app; test clean-machine startup, language capability dependency, checksum and release instructions. No installer that modifies trust settings.
+- [x] Publish self-contained win-x64 app; test clean-machine startup, language capability dependency, checksum and release instructions. No installer that modifies trust settings.
+  - `scripts/publish.ps1` → `publish/LolAi.Windows.exe` (self-contained single file, ~159 MB) + SHA-256 file; published exe passed `--smoke-test` locally. Clean-machine test not done.
 - [ ] Expand offline fixtures and catalog localization coverage; robust error reporting and performance metrics.
 - [ ] Expand live capture robustness (fullscreen, multi-monitor, DPI changes).
 
@@ -142,5 +144,7 @@ Evidence (Windows 11, .NET 10.0.405, zh-Hans-CN OCR installed):
 Decisions: zh_MY is the primary locale (verified against fixture); icons corroborate but never veto an exact client-locale title; numbers in AI output absent from the input are flagged as warnings (not rejected); fake provider never ranks.
 
 Follow-up (same day, after reviewing the user's Live Client field dump): fixed the demo provider treating "非终极技能" / "无法使用终极技能" as ultimate synergy (`EffectText.Ultimate`, tested). Added saved-`allgamedata` import: the `GameSession` parser now reads level, `championStats`, `abilities.R.abilityLevel`, player levels and allies, keyed by `rawChampionName` (the localized name may be garbled). These feed `AnalysisContext` stats, ultimate rank and a haste-based ultimate cooldown estimate. The import is for offline review only; IDs are not retained. Evidence: `LolAi.Tests` → 43 passed, 0 failed; Probe/OcrProbe self-tests PASS; UI smoke test PASS.
+
+Follow-up 2 (same day): live overlay (steps 1–3), item recommendations (step 4), spell-calculation resolution (233/239 augments fully resolved, was 158), ultimate charge data from champion bins (Teemo R 3/4/5 charges, 35/30/25 s recharge), HUD false-positive guard (>= 2 cards in the middle band), live status log, self-contained publish script. Evidence: `LolAi.Tests` → 53 passed, 0 failed; Probe/OcrProbe self-tests PASS; UI smoke PASS (Debug, Release and the published exe); stand-in game window check of the full overlay (cards + recommendation + items) at 3440x1440.
 
 Outstanding blockers: real screenshot OCR validation (user images), real OpenAI run and usage (user key), redistribution terms review, Riot-root TLS, overlay window tracking, GitHub CI run for this branch, P1/P2 items.

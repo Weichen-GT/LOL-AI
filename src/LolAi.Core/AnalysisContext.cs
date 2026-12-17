@@ -68,7 +68,12 @@ public sealed record AnalysisContext(
         mode = Mode,
         round = Round,
         champion = new { key = Champion.Key, name = Champion.Name,
-            ultimate = Champion.Ultimate is { } u ? new { name = u.Name, cooldown = u.Cooldown, maxCharges = u.MaxCharges } : null },
+            ultimate = Champion.Ultimate is { } u ? new
+            {
+                name = u.Name, cooldown = u.MaxCharges is null ? u.Cooldown : null, maxCharges = u.MaxCharges,
+                chargesByRank = u.ChargesByRank is { } cr ? string.Join("/", cr) : null,
+                rechargeSecondsByRank = u.RechargeByRank is { } rr ? string.Join("/", rr) : null
+            } : null },
         level = Level,
         stats = Stats is { } st ? new
         {
@@ -97,7 +102,15 @@ public sealed record AnalysisContext(
     // cd × 100 / (100 + haste). Excludes ultimate-specific haste, resets and charge mechanics.
     public string? UltimateCooldownEstimate()
     {
-        if (Champion.Ultimate is { MaxCharges: not null }) return null;   // charge-based (e.g. Teemo): cooldown field is not recovery time
+        if (Champion.Ultimate is { MaxCharges: not null } charged)
+        {
+            // Charge-based (e.g. Teemo): estimate per-charge recovery, not the cast lockout.
+            if (charged.RechargeByRank is not { } recharge || UltimateRank is not int r || r < 1 || r > recharge.Length ||
+                Stats?.AbilityHaste is not double h || h < 0 || recharge[r - 1] <= 0) return null;
+            var per = recharge[r - 1] * 100 / (100 + h);
+            var count = charged.ChargesByRank is { } cr && r <= cr.Length ? cr[r - 1] : charged.MaxCharges;
+            return $"每层充能约{per.ToString("0.#", System.Globalization.CultureInfo.InvariantCulture)}秒，最多{count}层（{r}级基础{recharge[r - 1]}秒，按通用技能急速{h:0}估算；充能恢复≠冷却）";
+        }
         if (Champion.Ultimate?.Cooldown is not { } burn || UltimateRank is not int rank || rank < 1 ||
             Stats?.AbilityHaste is not double haste || haste < 0) return null;
         var parts = burn.Split('/');

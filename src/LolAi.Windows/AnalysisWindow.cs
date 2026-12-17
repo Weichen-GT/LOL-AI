@@ -850,10 +850,24 @@ internal sealed class AnalysisWindow : Window
 
     sealed class MirrorView(ILiveView overlay, Action<LiveViewState> mirror) : ILiveView
     {
+        // Local diagnostics only (status text; no player names or images), capped at 1 MB.
+        static readonly string LogPath = System.IO.Path.Combine(CatalogStore.DefaultRoot, "live.log");
+        string? lastLine;
+
         public void Update(LiveViewState state)
         {
             overlay.Update(state);
             mirror(state);
+            var line = $"visible={state.Visible} rect={state.GameRect} round={state.Round} cards={string.Join(",", state.Cards.Select(c => c.Id))} " +
+                $"rec={state.Recommendation} items={string.Join(",", (state.Items ?? []).Select(i => i.Id))} status={state.Status} {state.ItemStatus}";
+            if (line == lastLine) return;
+            lastLine = line;
+            try
+            {
+                if (File.Exists(LogPath) && new FileInfo(LogPath).Length > 1_000_000) File.Delete(LogPath);
+                File.AppendAllText(LogPath, $"{DateTime.Now:HH:mm:ss} {line}{Environment.NewLine}");
+            }
+            catch (IOException) { }
         }
     }
 
