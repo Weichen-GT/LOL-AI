@@ -10,7 +10,7 @@ publish\LolAi.Windows.exe                  # or: dotnet run --project src/LolAi.
 
 One command: the small **LOL-AI 海克斯助手** window opens, loads data and starts the live overlay automatically, using OpenAI when `OPENAI_API_KEY` is set and the free rule-based mode otherwise. Then play Mayhem in borderless mode. It watches the game window by itself: when augment cards appear, the top-right overlay shows **推荐** with short reasons and **出装建议** (next 3 items). You never need to take screenshots.
 
-Hotkeys: **Alt+Shift+1/2/3/4** record the card you took (from the left; Mayhem can show four cards) (the game doesn't expose your pick) · Alt+Shift+I refresh items · Alt+Shift+S optionally save a frame for calibration · Alt+Shift+F10 close the overlay. See [docs/LIVE_OVERLAY.md](docs/LIVE_OVERLAY.md).
+Your pick is recorded automatically when you click a card. **Alt+Shift+1/2/3/4** (from the left; Mayhem can show four cards) records it manually or corrects a wrong automatic record (the game doesn't expose your pick) · Alt+Shift+I refresh items · Alt+Shift+S optionally save a frame for calibration · Alt+Shift+F10 close the overlay. See [docs/LIVE_OVERLAY.md](docs/LIVE_OVERLAY.md).
 
 `powershell -ExecutionPolicy Bypass -File scripts\publish.ps1` rebuilds the self-contained `publish\LolAi.Windows.exe` (no SDK needed to run it).
 

@@ -40,7 +40,7 @@ internal sealed class LiveWindow : Window
         panel.Children.Add(new TextBlock
         {
             Text = "进入海克斯大乱斗（无边框模式）。选牌时右上角显示推荐与出装。\n" +
-                   "Alt+Shift+1/2/3/4 记录你选的牌（从左数） · Alt+Shift+I 刷新出装 · Alt+Shift+S 保存截图 · Alt+Shift+F10 关闭悬浮框",
+                   "点击海克斯牌后会自动记录；如有误按 Alt+Shift+1/2/3/4 更正（从左数） · Alt+Shift+I 刷新出装 · Alt+Shift+S 保存截图 · Alt+Shift+F10 关闭悬浮框",
             Foreground = Muted, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 12, 0, 0), FontSize = 12
         });
         Content = panel;

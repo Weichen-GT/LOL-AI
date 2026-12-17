@@ -141,5 +141,51 @@ internal sealed class LiveWindowSource(LiveClient client, Func<IntPtr> overlayHa
         return Task.FromResult<GameFrame?>(new GameFrame(GameWindow.Capture(rect), rect, true));
     }
 
-    public void Dispose() => client.Dispose();
+    // Passive click watch: polls the primary button state and cursor position (no hooks, no input
+    // sent) only while an augment selection screen is open.
+    readonly object clickGate = new();
+    readonly List<ScreenClick> clicks = [];
+    Timer? clickTimer;
+    bool wasDown;
+
+    public void SetClickWatch(bool on)
+    {
+        lock (clickGate)
+        {
+            if (on && clickTimer is null) { wasDown = true; clickTimer = new Timer(_ => PollClick(), null, 0, 25); }
+            else if (!on && clickTimer is not null) { clickTimer.Dispose(); clickTimer = null; }
+        }
+    }
+
+    public IReadOnlyList<ScreenClick> TakeClicks()
+    {
+        lock (clickGate)
+        {
+            var taken = clicks.ToArray();
+            clicks.Clear();
+            return taken;
+        }
+    }
+
+    void PollClick()
+    {
+        var button = GetSystemMetrics(23 /* SM_SWAPBUTTON */) != 0 ? 0x02 : 0x01;
+        var down = (GetAsyncKeyState(button) & 0x8000) != 0;
+        lock (clickGate)
+        {
+            if (down && !wasDown && GetCursorPos(out var p)) clicks.Add(new ScreenClick(p.X, p.Y, DateTimeOffset.UtcNow));
+            wasDown = down;
+        }
+    }
+
+    [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential)] struct POINT { public int X, Y; }
+    [System.Runtime.InteropServices.DllImport("user32.dll")] static extern short GetAsyncKeyState(int key);
+    [System.Runtime.InteropServices.DllImport("user32.dll")] static extern bool GetCursorPos(out POINT point);
+    [System.Runtime.InteropServices.DllImport("user32.dll")] static extern int GetSystemMetrics(int index);
+
+    public void Dispose()
+    {
+        SetClickWatch(false);
+        client.Dispose();
+    }
 }

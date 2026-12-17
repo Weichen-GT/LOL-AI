@@ -151,4 +151,6 @@ Real OpenAI verification (2026-12-16, user's key, synthetic scenarios): `gpt-5.4
 
 Ultimate-frequency builds (Ashe, Teemo, Caitlyn, Jinx, Karthus): items now carry their ultimate passive text from Data Dragon (e.g. 猎魔者弩箭/实验海克斯板 30 ultimate haste, 恶念 20, 公理弧刃 refund); with the preference, role-fitting ultimate-haste items get the top bonus; champion-exclusive items are filtered. `LolAi.Probe --items <Champion>` shows the rule pre-selection (verified for all five on 16.24.1).
 
+One-command app (default window starts the live overlay with OpenAI when a key is set; screenshot UI behind --offline); four-card screens (1-4 options, Alt+Shift+4, tests at 1920x1080 and 2560x1080); automatic pick recording from passive click detection while the selection screen is open (card body vs reroll area, hotkey correction within 90 s), unit-tested; real-game verification pending.
+
 Outstanding blockers: real screenshot OCR validation (user images), redistribution terms review, Riot-root TLS, overlay window tracking, GitHub CI run for this branch, P1/P2 items.

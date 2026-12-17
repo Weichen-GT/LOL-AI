@@ -12,6 +12,10 @@ internal static class LiveTests
         public PixelImage? Frame;
         public bool Foreground = true;
         public int Captures;
+        public List<ScreenClick> Clicks = [];
+        public bool Watching;
+        public void SetClickWatch(bool on) => Watching = on;
+        public IReadOnlyList<ScreenClick> TakeClicks() { var c = Clicks.ToArray(); Clicks.Clear(); return c; }
         public Task<GameSession?> ReadGameAsync(CancellationToken ct) => Task.FromResult(Game);
         public Task<GameFrame?> CaptureAsync(CancellationToken ct)
         {
@@ -147,6 +151,28 @@ internal static class LiveTests
                 await Tick();
                 T.Check(view.Last!.Round == 3 && view.Last.Cards.Length == 4 && view.Last.Cards.Count(x => x.Rank is not null) is 0 or 4, "four-card round analyzed");
                 T.Check(live.ConfirmChoice(4) && live.Session!.Snapshot().Confirmed.Last().Id == "ARAM_WithHaste", "fourth card recorded with Alt+Shift+4");
+
+                // Automatic pick: a click on card 2, then the screen closes -> recorded without a hotkey.
+                source.Frame = empty; await Tick(); await Tick();
+                source.Frame = round1;
+                await Tick();
+                T.Check(view.Last!.Round == 4 && source.Watching, "round 4 open; click watch on");
+                var titles = live.LastReport!.Cards.Select(k => k.TitleBounds).ToArray();
+                // Reroll-button area below card 1 is ignored; a click on card 2's icon counts.
+                source.Clicks.Add(new(100 + (int)titles[0].CenterX, 50 + titles[0].Bottom + 9 * titles[0].Height, now));
+                source.Clicks.Add(new(100 + (int)titles[1].CenterX, 50 + titles[1].Y - 3 * titles[1].Height, now));
+                source.Frame = empty; await Tick(); await Tick();
+                var last = live.Session!.Snapshot().Confirmed.Last();
+                T.Check(last.Round == 4 && last.Id == "ARAM_SkilledSniper" && view.Last!.Status.Contains("自动记录"), "auto-recorded from click: " + view.Last.Status);
+                T.Check(!source.Watching, "click watch off after the screen closed");
+                T.Check(live.ConfirmChoice(3) && live.Session.Snapshot().Confirmed.Last() is { Round: 4, Id: "ARAM_CelestialBody" }, "hotkey corrects the automatic record");
+
+                // A click on the reroll button only, then close: nothing auto-recorded.
+                source.Frame = round2; await Tick();
+                var t2 = live.LastReport!.Cards[0].TitleBounds;
+                source.Clicks.Add(new(100 + (int)t2.CenterX, 50 + t2.Bottom + 9 * t2.Height, now));
+                source.Frame = empty; await Tick(); await Tick();
+                T.Check(live.Session.Snapshot().OpenRound == 5 && view.Last!.Status.Contains("记录所选"), "reroll click is not a pick");
 
                 source.Foreground = false;
                 await Tick();

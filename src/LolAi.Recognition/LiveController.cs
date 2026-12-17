@@ -8,7 +8,12 @@ public interface ILiveSource
 {
     Task<GameSession?> ReadGameAsync(CancellationToken ct);   // null: no game / API not responding
     Task<GameFrame?> CaptureAsync(CancellationToken ct);        // null: window missing or minimized
+    // Passive primary-button clicks (screen pixels) observed while watching is on; never sends input.
+    void SetClickWatch(bool on) { }
+    IReadOnlyList<ScreenClick> TakeClicks() => [];
 }
+
+public readonly record struct ScreenClick(int X, int Y, DateTimeOffset At);
 
 public sealed record GameFrame(PixelImage Pixels, PixelRect ScreenRect, bool Foreground);
 
@@ -51,6 +56,12 @@ public sealed class LiveController(ILiveSource source, ILiveView view, Screensho
     string status = "等待对局…";
     string[] warnings = [];
     bool busy;
+    // Automatic pick detection: a click on a card followed by the selection screen closing.
+    PixelRect[] cardTitles = [];
+    (int Index, DateTimeOffset At)? pendingClick;
+    (int Round, string[] Options, DateTimeOffset At)? lastAuto;
+    static readonly TimeSpan ClickToClose = TimeSpan.FromSeconds(8), CorrectionWindow = TimeSpan.FromSeconds(90);
+    DateTimeOffset clock;
     // Item advice: refreshed when enemies, completed items or confirmed augments change, or on request.
     string? itemKey;
     ItemAdvice? itemAdvice;
@@ -77,6 +88,7 @@ public sealed class LiveController(ILiveSource source, ILiveView view, Screensho
 
     public async Task TickAsync(DateTimeOffset now, CancellationToken ct)
     {
+        clock = now;
         if (now - lastGamePoll >= options.GamePoll)
         {
             lastGamePoll = now;
@@ -98,6 +110,7 @@ public sealed class LiveController(ILiveSource source, ILiveView view, Screensho
         var frame = await source.CaptureAsync(ct);
         if (frame is null || !frame.Foreground) { Publish(frame); return; }   // hidden when the game is not in front
         lastFrame = frame;
+        ProcessClicks(frame.ScreenRect);
         var signature = Signature(frame.Pixels);
         var changed = lastSignature is null || Distance(signature, lastSignature) > 6;
         var due = now - lastRecognize >= (tracker.ScreenVisible ? options.Recognize : options.Recognize * 2);
@@ -115,6 +128,7 @@ public sealed class LiveController(ILiveSource source, ILiveView view, Screensho
         var partial = report.Cards.Length > 0 && confident.Length != report.Cards.Length;
         var distinct = confident.Distinct(StringComparer.Ordinal).Count() == confident.Length;
         var ev = tracker.Observe(report.Cards.Length == 0 ? null : distinct ? confident : null, partial || !distinct);
+        if (!partial && distinct && confident.Length > 0) cardTitles = [.. report.Cards.Select(c => c.TitleBounds)];
         warnings = partial ? ["有卡片未能确定识别，等待下一帧…"] : [];
         HandleEvent(ev, ct);
         Publish(frame);
@@ -159,6 +173,7 @@ public sealed class LiveController(ILiveSource source, ILiveView view, Screensho
             {
                 var lastRound = Math.Max(snap.OpenRound ?? 0, snap.Confirmed.Length == 0 ? 0 : snap.Confirmed.Max(c => c.Round));
                 var round = ev.Kind == LiveEventKind.Reroll && snap.OpenRound is int open ? open : lastRound + 1;
+                pendingClick = null;   // a reroll click must never count as a pick
                 try { session.ObserveOptions(round, ev.Options); }
                 catch (Exception e) when (e is InvalidOperationException or ArgumentException) { status = "无法记录选项：" + e.Message; return; }
                 status = ev.Kind == LiveEventKind.Reroll ? $"第 {round} 轮 · 已重随，重新分析…" : $"第 {round} 轮 · 分析中…";
@@ -166,9 +181,21 @@ public sealed class LiveController(ILiveSource source, ILiveView view, Screensho
                 break;
             }
             case LiveEventKind.ScreenClosed:
-                status = snap.OpenRound is int r ? $"第 {r} 轮选择界面已关闭 · 按 Alt+Shift+数字键（1–4）记录所选" : "对局中 · 等待海克斯选择界面";
+                if (snap.OpenRound is int r && pendingClick is { } click && clock - click.At <= ClickToClose &&
+                    click.Index < snap.Options.Length && session.TryConfirm(r, snap.Revision, snap.Options[click.Index]))
+                {
+                    lastAuto = (r, snap.Options, clock);
+                    analysisCts?.Cancel();
+                    busy = false;
+                    outcome = null;
+                    status = $"已自动记录第 {r} 轮：{catalog.DisplayName(snap.Options[click.Index])}（如有误，按 Alt+Shift+数字键更正）";
+                }
+                else
+                    status = snap.OpenRound is int open2 ? $"第 {open2} 轮选择界面已关闭 · 按 Alt+Shift+数字键（1–4）记录所选" : "对局中 · 等待海克斯选择界面";
+                pendingClick = null;
                 break;
         }
+        source.SetClickWatch(tracker.ScreenVisible && Session?.Snapshot().OpenRound is not null);
     }
 
     void StartAnalysis(CancellationToken ct)
@@ -262,10 +289,46 @@ public sealed class LiveController(ILiveSource source, ILiveView view, Screensho
     }
 
     // Hotkey: the user states which card they actually picked (1-based screen order).
+    // Maps passive clicks onto the last recognized card columns. A click on the card body is a pick
+    // candidate; a click below the card (reroll button) clears it.
+    void ProcessClicks(PixelRect game)
+    {
+        foreach (var click in source.TakeClicks())
+        {
+            if (cardTitles.Length == 0 || Session?.Snapshot().OpenRound is null) continue;
+            int x = click.X - game.X, y = click.Y - game.Y;
+            var spacing = cardTitles.Length > 1
+                ? cardTitles.Zip(cardTitles.Skip(1), (a, b) => b.CenterX - a.CenterX).Average()
+                : cardTitles[0].Width * 2.2;
+            for (var i = 0; i < cardTitles.Length; i++)
+            {
+                var t = cardTitles[i];
+                if (Math.Abs(x - t.CenterX) > spacing / 2) continue;
+                var h = Math.Max(8, t.Height);
+                if (y >= t.Y - 7 * h && y <= t.Bottom + 7 * h) pendingClick = (i, click.At);
+                else if (y > t.Bottom + 7 * h) pendingClick = null;   // reroll button area
+                break;
+            }
+        }
+    }
+
     public bool ConfirmChoice(int index)
     {
         if (Session is not { } session) return false;
         var snap = session.Snapshot();
+        // Correct a recent automatic record (wrong card detected).
+        if (snap.OpenRound is null && lastAuto is { } auto && clock - auto.At <= CorrectionWindow &&
+            index >= 1 && index <= auto.Options.Length)
+        {
+            var wanted = auto.Options[index - 1];
+            if (snap.Confirmed.Any(c => c.Round == auto.Round && c.Id == wanted)) return true;
+            if (!session.RemoveConfirmed(auto.Round) || !session.ConfirmManual(auto.Round, wanted)) return false;
+            lastAuto = null;
+            status = $"已更正第 {auto.Round} 轮：{catalog.DisplayName(wanted)}";
+            itemKey = null;
+            Publish(lastFrame);
+            return true;
+        }
         if (snap.OpenRound is not int round || index < 1 || index > snap.Options.Length) return false;
         var id = snap.Options[index - 1];
         if (!session.TryConfirm(round, snap.Revision, id)) return false;
