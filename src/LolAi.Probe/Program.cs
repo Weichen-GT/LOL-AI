@@ -11,7 +11,16 @@ if (args.Contains("--self-test"))
     if (session.Self?.Champion != "Wukong" || session.Self.ItemIds.Single() != 3071 ||
         session.Enemies.Single().Champion != "Brand" || session.Gold != 1234 || session.Mode != "ARAM")
         throw new Exception("Game session test failed.");
-    Console.WriteLine("PASS: session parsing, identity, items, teams, gold");
+    var mayhem = GameSession.Parse("""
+    {"activePlayer":{"riotId":"Synthetic#NA1","currentGold":1413},"gameData":{"gameMode":"KIWI","gameTime":344},
+    "allPlayers":[{"riotId":"SyntheticOpponent#NA1","championName":"汎","rawChampionName":"game_character_displayname_Vayne","team":"ORDER","items":[{"itemID":3153}]},
+    {"riotId":"Synthetic#NA1","championName":"希维尔","rawChampionName":"game_character_displayname_Sivir","team":"CHAOS","items":[{"itemID":6676},{"itemID":220013}]}]}
+    """);
+    if (!mayhem.IsMayhem || session.IsMayhem || mayhem.Self?.Champion != "希维尔" ||
+        mayhem.Enemies.Single().RawChampion != "game_character_displayname_Vayne" ||
+        !mayhem.Self.ItemIds.Contains(220013))
+        throw new Exception("Mayhem localization or mode test failed.");
+    Console.WriteLine("PASS: session parsing, identity, items, teams, gold, KIWI mode and localized names");
     return 0;
 }
 
@@ -24,7 +33,7 @@ try
     using var client = new LiveClient(pin, diagnostic);
     using var ct = new CancellationTokenSource(TimeSpan.FromSeconds(8));
     var session = await client.ReadAsync(ct.Token);
-    Console.WriteLine($"{session.Mode} | {session.GameTime:F0}s | gold {session.Gold:F0}");
+    Console.WriteLine($"{session.Mode}{(session.IsMayhem ? " (Mayhem)" : "")} | {session.GameTime:F0}s | gold {session.Gold:F0}");
     foreach (var p in session.Players)
         Console.WriteLine($"{p.Team} | {p.Champion} | {string.Join(",", p.ItemIds)}{(p.IsSelf ? " | self" : "")}");
     if (session.Self is null) Console.WriteLine("Self identity could not be matched; check API schema.");

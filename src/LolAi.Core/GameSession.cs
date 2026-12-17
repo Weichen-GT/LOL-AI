@@ -5,6 +5,8 @@ namespace LolAi.Core;
 public sealed record Player(string Champion, string RawChampion, string Team, bool IsSelf, int[] ItemIds);
 public sealed record GameSession(string Mode, double GameTime, double Gold, Player[] Players)
 {
+    // KIWI is the mode observed in the NA Mayhem diagnostic; retain the raw value.
+    public bool IsMayhem => string.Equals(Mode, "KIWI", StringComparison.OrdinalIgnoreCase);
     public Player? Self => Players.FirstOrDefault(p => p.IsSelf);
     public IEnumerable<Player> Enemies => Self is { } self
         ? Players.Where(p => p.Team != self.Team) : Enumerable.Empty<Player>();
