@@ -2,9 +2,9 @@
 
 ## Mission and scope
 
-Deliver an end-to-end Windows MVP for ARAM Mayhem augment recognition and offline personalized synergy analysis. The player is on NA with Chinese game text; display accurate Simplified Chinese names, icons and brief explanations. Augments are the priority; defer equipment recommendations and teamfight analysis. Reuse existing .NET 10 C#/WPF code. Do not restart from scratch or stop at separate probes.
+Deliver an end-to-end Windows tool for ARAM Mayhem: (1) a top-right overlay that, when augment cards appear, recommends which card to take based on my champion, both team compositions and my existing augments; (2) item recommendations based on team compositions and augments. The player is on NA with Chinese game text; display accurate Simplified Chinese names, icons and brief explanations. Augments first, then items; teamfight analysis deferred. Reuse existing .NET 10 C#/WPF code. Do not restart from scratch or stop at separate probes.
 
-**Policy gate:** read the current Riot developer policies at https://developer.riotgames.com/docs/lol and applicable general policies before enabling any live feature. Live personalized pick/reroll, build and target recommendations remain disabled unless their compliance has been established; never bypass this gate. The initial MVP analyzes saved screenshots and manually supplied/recorded context outside active play. Live static reference/data display only if allowed. No game memory, injection, hooks into game internals, automated inputs, hidden information, anti-cheat bypass or augment win-rate claims. Do not use offline mode as a way to deliver advice during active play.
+**Scope (owner decision, 2026-12-16):** personal use. The earlier Riot developer-policy gate is removed: live in-game augment picks/rerolls and item recommendations shown in the top-right overlay are in scope. Hard technical limits remain: data only from the localhost Live Client API and screen capture of the game window; no game memory reads, injection, hooks into game internals, automated inputs, anti-cheat bypass or hidden information; no invented win rates. Personal use does not change Riot's Terms of Service; the owner accepts any account risk.
 
 ## Starting point (verified at commit 59225531ee9c1855b137693df83dcb3ab9669f13)
 
@@ -67,7 +67,7 @@ Existing files: src/LolAi.Core/{GameSession,LiveClient,AugmentSession}.cs; src/L
 ### 6. Integrated WPF app — deliver this before secondary features
 - [x] Add normal interactive offline analysis window: open image, recognize cards, correct unknowns, enter champion and previous choices, review context, click Analyze, display results with verified icons, name and short reasons; visible offline status.
 - [x] Allow demo with synthetic data + fake provider, then real offline screenshot/recorded context with explicit AI opt-in. Missing API key still permits OCR and reference display.
-- [ ] Keep existing top-right click-through overlay as separate demo/static reference mode, not the primary offline input UI. No live personalized results. For permitted static reference mode, use window bounds/DPI/monitor awareness, no focus stealing, hide when not applicable; Alt+Shift+F10 closes. No automated game input.
+- [ ] Top-right click-through overlay shows live augment and item recommendations: follow the game window bounds/DPI/monitor, no focus stealing, hide when not applicable; Alt+Shift+F10 closes. No automated game input.
   - Overlay kept as `--overlay` and a button in the app; window bounds/DPI tracking not implemented.
 - [x] User setup: Windows 11 x64, i7-13700F, 32 GB RAM, RTX 4060 Ti 16 GB, 3440x1440 monitor, prior 2560x1080 borderless configuration; detect runtime geometry rather than hardcoding. Local OCR sufficient; no GPU requirement.
 - [x] Add a reliable startup command, setup/readme and troubleshooting: .NET 10 SDK, Chinese OCR capability, missing assets, API errors. UI tasks must not block; cancellation/disposal; actionable status.
@@ -84,19 +84,23 @@ Existing files: src/LolAi.Core/{GameSession,LiveClient,AugmentSession}.cs; src/L
   - Fake provider end to end and cache-hit verified (tests + UI smoke test). Real API run and measured usage pending (user).
 - [ ] Actual Windows screenshot OCR is verified by user or authorized test environment; report limitations if not available. Do not mark completed solely from compilation.
   - Verified on this Windows machine with synthetic renders only; real screenshots pending (user).
-- [x] No secrets, account identifiers, raw private screenshots, or local absolute user paths committed; no real game interaction or unauthorized live personalized decision advice.
-- [ ] Update README with exact launch/test commands, screenshots only if authorized, feature status, known blockers and policy gate. Provide commit/PR links and test evidence.
-  - README updated (commands, status, blockers, policy gate). Commit/PR links: pending.
+- [x] No secrets, account identifiers, raw private screenshots, or local absolute user paths committed; no game memory/injection/automated input.
+- [ ] Update README with exact launch/test commands, screenshots only if authorized, feature status, known blockers and scope. Provide commit/PR links and test evidence.
+  - README updated (commands, status, blockers, scope). Commit/PR links: pending.
+
+## P0.5 — live overlay (now in scope)
+- [ ] Detect an active Mayhem game via the Live Client API (mode KIWI); read champion, level, stats, items, both teams.
+- [ ] Capture the game window (Windows Graphics Capture or window BitBlt), detect the augment selection screen, run the existing recognizer, de-duplicate unchanged frames.
+- [ ] On new options, run the analyzer automatically (budgeted, cached) and show the recommended card plus short reasons in the overlay; one-click/hotkey to confirm the chosen card into session memory.
+- [ ] Item recommendations from team compositions, augments and current items, using patch-specific mode item data (verify KIWI item IDs).
 
 ## P1 — after P0 works
 - [ ] Publish self-contained win-x64 app; test clean-machine startup, language capability dependency, checksum and release instructions. No installer that modifies trust settings.
 - [ ] Expand offline fixtures and catalog localization coverage; robust error reporting and performance metrics.
-- [ ] Optional permitted live static reference/window capture only following policy review and confirmation; Windows Graphics Capture, visible public data only, explicit enablement, no live decision outputs. Fullscreen behavior not guaranteed.
+- [ ] Expand live capture robustness (fullscreen, multi-monitor, DPI changes).
 
 ## P2 — defer
-- [ ] Offline equipment build-order comparison and synergy, using patch-specific mode items.
 - [ ] Offline enemy threat/teamfight discussion with champion portraits.
-- [ ] Any live personalized picks/rerolls/targeting remains disabled unless explicitly determined compliant with Riot rules; document evidence and required approvals before reconsidering.
 - [ ] No voice, chat, post-game reports, accounts, persistent player history, mobile app or cloud backend.
 
 ## Coding-agent workflow (Codex or Claude Code)
@@ -105,7 +109,7 @@ Existing files: src/LolAi.Core/{GameSession,LiveClient,AugmentSession}.cs; src/L
 3. Run tests available in your environment; on non-Windows distinguish unexecuted Windows runtime tests from successful CI. Use mocks/synthetic data; do not ask for keys.
 4. Commit coherent changes if authorized; avoid force push, unrelated refactors, unreviewed dependencies and storing secrets. For concurrent agents use separate branches/worktrees; never both edit main simultaneously.
 5. Update this checklist only with actual evidence. Record tests, outstanding blockers, decisions and exact user launch instructions. Do not claim production readiness when acceptance criteria are unmet.
-6. If a source/license/policy or real Windows test is blocked, mark it explicitly and complete other independent tasks. Never fabricate data or bypass policy.
+6. If a source/license/policy or real Windows test is blocked, mark it explicitly and complete other independent tasks. Never fabricate data.
 
 ## Commands
 ```powershell

@@ -97,7 +97,7 @@ internal sealed class AnalysisWindow : Window
         var header = new StackPanel { Margin = new Thickness(0, 0, 0, 8) };
         header.Children.Add(new TextBlock
         {
-            Text = "离线模式 · 不连接、不读取、不操作游戏 · 仅用于赛后/离线复盘，不提供实时对局建议",
+            Text = "离线分析界面 · 不读取游戏内存、不操作游戏 · 实时悬浮框推荐开发中",
             Foreground = Warn, FontWeight = FontWeights.Bold
         });
         header.Children.Add(catalogInfo);
@@ -449,7 +449,7 @@ internal sealed class AnalysisWindow : Window
     // Player names/Riot IDs are only used to find "self" and are not kept or sent.
     void ImportGameJson()
     {
-        var dialog = new OpenFileDialog { Filter = "对局数据 (*.json)|*.json", Title = "选择已保存的 allgamedata JSON（仅离线复盘）" };
+        var dialog = new OpenFileDialog { Filter = "对局数据 (*.json)|*.json", Title = "选择已保存的 allgamedata JSON" };
         if (dialog.ShowDialog(this) != true) return;
         GameSession game;
         try
@@ -475,7 +475,7 @@ internal sealed class AnalysisWindow : Window
         demoScenario = false;
         RefreshSession();
         SetStatus($"已导入（模式 {game.Mode}{(game.IsMayhem ? "" : "，不是海克斯大乱斗")}）：等级 {game.SelfLevel}，技能急速 {game.SelfStats?.AbilityHaste:0}，大招等级 {game.UltimateRank}；" +
-            "玩家名称未保存。海克斯不在该数据中，仍需截图或手动记录。仅用于赛后/离线复盘。", game.IsMayhem ? Good : Warn);
+            "玩家名称未保存。海克斯不在该数据中，仍需截图或手动记录。", game.IsMayhem ? Good : Warn);
     }
 
     void AddManual()

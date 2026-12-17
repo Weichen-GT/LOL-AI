@@ -38,7 +38,7 @@ This makes a single local HTTPS request to port 2999. It prints only the mode, t
 ## Next milestones
 1. Verify OCR on real full-resolution selection screenshots and the original 716x855 fixture; add calibrated fixtures for any failures.
 2. Run one real OpenAI request and record usage and cost.
-3. Static reference overlay: track the game window bounds/DPI, hide when not applicable. Only after the policy review.
+3. Live overlay: track the game window bounds/DPI, auto-detect the augment screen, show augment and item recommendations (TODO.md P0.5).
 4. P1: self-contained win-x64 publish and release instructions.
 
 ## References

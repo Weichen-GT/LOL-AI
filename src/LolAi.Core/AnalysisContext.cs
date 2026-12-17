@@ -13,8 +13,6 @@ public static class Preferences
     {
         using var doc = JsonDocument.Parse(File.ReadAllText(path));
         if (doc.RootElement.GetProperty("schemaVersion").GetInt32() != 1) throw new InvalidDataException("Unsupported preferences schema.");
-        if (doc.RootElement.TryGetProperty("constraints", out var c) && c.TryGetProperty("livePersonalizedRecommendationsEnabled", out var live) && live.GetBoolean())
-            throw new InvalidDataException("Live personalized recommendations must remain disabled.");
         return doc.RootElement.GetProperty("preferences").Deserialize<ChampionPreference[]>(
             new JsonSerializerOptions { PropertyNameCaseInsensitive = true }) ?? [];
     }

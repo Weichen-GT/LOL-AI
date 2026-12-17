@@ -45,6 +45,6 @@
     "considerExistingAugmentsAndEquipment": true,
     "distinguishChargeRecoveryFromCooldown": true,
     "neverPromiseZeroCooldown": true,
-    "livePersonalizedRecommendationsEnabled": false
+    "livePersonalizedRecommendationsEnabled": true
   }
 }

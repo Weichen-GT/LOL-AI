@@ -1,6 +1,6 @@
 # LOL-AI (Mayhem AI)
 
-Local-first Windows companion for League of Legends ARAM Mayhem (NA, Simplified Chinese client text). **Current scope: offline screenshot-to-analysis only.** It does not connect to, read or control a running game.
+Local-first Windows companion for League of Legends ARAM Mayhem (NA, Simplified Chinese client text). **Current build: offline screenshot-to-analysis; the live overlay is next.** It never reads game memory or controls the game.
 
 ## Quick start (Windows 11, .NET 10 SDK)
 
@@ -51,7 +51,7 @@ OCR tests are reported as SKIP when the Simplified Chinese OCR capability is not
 | AI analysis (OpenAI Responses, strict schema, store=false, validation, cache, coalescing, budget, usage) | Implemented, tested with mocks. **Real API call not yet run by the user.** |
 | Integrated WPF app | Implemented; UI smoke test drives demo → analysis → cache → record |
 | Static overlay | Demo only (unchanged); no window tracking yet |
-| Live game features | Disabled by policy (see below) |
+| Live overlay recommendations (augments, items) | In scope; not yet built (TODO.md P0.5) |
 
 ## Known blockers
 
@@ -60,9 +60,9 @@ OCR tests are reported as SKIP when the Simplified Chinese OCR capability is not
 - Catalog/icon redistribution terms are not legally reviewed (`docs/CATALOG.md`).
 - Riot-root TLS trust for the local Live Client API is not implemented. The offline app does not use that API.
 
-## Policy and privacy
+## Scope and privacy
 
-No game memory reads, injection, hooks, automated input, hidden information, anti-cheat interaction or augment win-rate claims. Live personalized pick, reroll, build or targeting advice remains **disabled** pending confirmation against the current [Riot developer policies](https://developer.riotgames.com/docs/lol). Offline mode must not be used to obtain advice during active play.
+Personal-use tool. Live augment and item recommendations are in scope. It uses only the localhost Live Client API and screen capture: no game memory reads, injection, hooks, automated input, hidden information, anti-cheat interaction or invented win rates. Personal use does not change Riot's Terms of Service; use at your own account risk.
 
 Screenshots are processed locally and never uploaded. AI input contains only catalog effects, champion and item facts, confirmed choices and your notes: no account names, Riot IDs or images. Sessions are in memory only. Never commit API keys, raw screenshots, player identifiers or machine-specific configuration.
 
