@@ -6,7 +6,7 @@ using LolAi.Recognition;
 
 namespace LolAi.Windows;
 
-// Long-lived services for the offline analysis window. Network use is limited to pinned
+// Long-lived services for the live helper. Network use is limited to pinned
 // Data Dragon/CommunityDragon downloads and, only after explicit opt-in, the OpenAI API.
 internal sealed class AppServices : IDisposable
 {
@@ -27,7 +27,6 @@ internal sealed class AppServices : IDisposable
     public ItemAdvisor DemoItems { get; }
     public ItemAdvisor? OpenAiItems { get; }
     public OpenAiOptions? OpenAi { get; }
-    public AiPricing? Pricing { get; } = AiPricing.FromEnvironment();
 
     public AppServices()
     {

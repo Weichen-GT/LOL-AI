@@ -6,7 +6,6 @@ namespace LolAi.Windows;
 
 // Default app window: loads data, then starts the live overlay automatically. Uses OpenAI when
 // OPENAI_API_KEY is set (launching the app is the opt-in), otherwise the free rule-based mode.
-// The screenshot/offline analysis UI is only opened with --offline.
 internal sealed class LiveWindow : Window
 {
     static readonly Brush Ink = new SolidColorBrush(Color.FromRgb(230, 232, 236));

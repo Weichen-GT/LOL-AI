@@ -7,7 +7,7 @@ using LolAi.Recognition;
 namespace LolAi.Windows;
 
 // Owns one live session: overlay window, game source and controller. Used by the main live window
-// (default) and by the offline analysis window (--offline).
+// (default).
 internal sealed class LiveHost : IDisposable
 {
     readonly AppServices services;

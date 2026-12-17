@@ -1,6 +1,6 @@
-# AI analysis setup (offline, optional)
+# AI analysis setup (optional)
 
-The app works without a key: OCR, catalog display and the 演示 (deterministic, rule-based, not AI) provider need none. The OpenAI provider is used only when you select it, tick the consent box and click 分析. Each click makes at most one request. There are no retries and no polling.
+The app works without a key: recognition and the free rule-based mode need none. With `OPENAI_API_KEY` set, the live overlay calls OpenAI once per new card set (cached, coalesced, with a per-session call budget). There are no retries and no polling.
 
 ## Configure (current PowerShell session only)
 

@@ -22,19 +22,16 @@ jobs:
       # timed out at 10 min), so OCR-dependent tests report SKIP here and are verified on Windows locally.
       # Unit, integration and synthetic-screenshot OCR tests. Fake providers only; no API key, no network AI.
       - run: dotnet run --project src/LolAi.Tests --configuration Release
-      # Drives the real WPF window: demo scenario, fake analysis, cache hit, choice recording.
-      - name: UI smoke test
+      # Renders the real live overlay panel (sample state) to a PNG: WPF startup, layout and rendering.
+      - name: UI smoke test (live overlay preview)
         shell: powershell
         run: |
           $out = Join-Path $env:RUNNER_TEMP "lolai-smoke.png"
-          $p = Start-Process -FilePath "src/LolAi.Windows/bin/Release/net10.0-windows10.0.19041.0/LolAi.Windows.exe" -ArgumentList "--smoke-test", $out -PassThru
+          $p = Start-Process -FilePath "src/LolAi.Windows/bin/Release/net10.0-windows10.0.19041.0/LolAi.Windows.exe" -ArgumentList "--overlay-preview", $out -PassThru
           $handle = $p.Handle   # ensures ExitCode is available after exit
-          if (-not $p.WaitForExit(180000)) { $p.Kill(); Write-Output "::error::UI smoke test timed out"; exit 1 }
-          $log = [IO.Path]::ChangeExtension($out, ".txt")
-          if (-not (Test-Path $log)) { Write-Output "::error::UI smoke test produced no log (exit $($p.ExitCode))"; exit 1 }
-          Get-Content $log -Encoding UTF8 | ForEach-Object { if ($_ -match '^(FAIL|ERROR)') { Write-Output "::error::$_" } else { Write-Output "::notice::$_" } }
-          Write-Output "::notice::UI smoke exit code $($p.ExitCode)"
-          exit $p.ExitCode
+          if (-not $p.WaitForExit(120000)) { $p.Kill(); Write-Output "::error::overlay preview timed out"; exit 1 }
+          if ($p.ExitCode -ne 0 -or -not (Test-Path $out) -or (Get-Item $out).Length -lt 10000) { Write-Output "::error::overlay preview failed (exit $($p.ExitCode))"; exit 1 }
+          Write-Output "::notice::overlay preview rendered ($((Get-Item $out).Length) bytes)"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
