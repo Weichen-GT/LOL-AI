@@ -1,0 +1,68 @@
+namespace LolAi.Core;
+
+// Offline, manually confirmed session history. IDs are opaque catalog identifiers,
+// not OCR strings. This class does not observe or interact with a running game.
+public sealed record AugmentChoice(int Round, string Id);
+public sealed record AugmentSnapshot(string CatalogVersion, string ChampionKey,
+    bool HistoryComplete, AugmentChoice[] Confirmed, int? OpenRound,
+    int Revision, string[] Options);
+
+public sealed class AugmentSession
+{
+    private readonly SortedDictionary<int, string> confirmed = new();
+    private string[] options = [];
+    private int? openRound;
+    private int revision;
+    private readonly bool startedFromFirstRound;
+    public string CatalogVersion { get; }
+    public string ChampionKey { get; }
+
+    public AugmentSession(string catalogVersion, string championKey, bool startedFromFirstRound)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(catalogVersion);
+        ArgumentException.ThrowIfNullOrWhiteSpace(championKey);
+        CatalogVersion = catalogVersion;
+        ChampionKey = championKey;
+        this.startedFromFirstRound = startedFromFirstRound;
+    }
+
+    public int ObserveOptions(int round, IEnumerable<string> verifiedIds)
+    {
+        if (round < 1 || confirmed.ContainsKey(round) ||
+            (openRound is int current && round < current) ||
+            (confirmed.Count > 0 && round <= confirmed.Keys.Max()))
+            throw new InvalidOperationException("Out-of-order or already confirmed round.");
+        var next = verifiedIds.ToArray();
+        if (next.Length is < 1 or > 3 || next.Any(string.IsNullOrWhiteSpace) ||
+            next.Distinct(StringComparer.Ordinal).Count() != next.Length)
+            throw new ArgumentException("Expected one to three distinct verified catalog IDs.");
+        if (openRound == round && options.SequenceEqual(next, StringComparer.Ordinal))
+            return revision;
+        openRound = round;
+        options = next;
+        return ++revision;
+    }
+
+    public bool TryConfirm(int round, int observedRevision, string id)
+    {
+        if (openRound != round || revision != observedRevision ||
+            !options.Contains(id, StringComparer.Ordinal))
+            return false;
+        confirmed.Add(round, id);
+        openRound = null;
+        options = [];
+        revision++;
+        return true;
+    }
+
+    public AugmentSnapshot Snapshot()
+    {
+        var last = Math.Max(openRound ?? 0, confirmed.Count == 0 ? 0 : confirmed.Keys.Max());
+        var required = openRound.HasValue ? last - 1 : last;
+        var complete = startedFromFirstRound && confirmed.Count == required &&
+            confirmed.Keys.Select((r, i) => r == i + 1).All(x => x);
+        return new(CatalogVersion, ChampionKey, complete,
+            confirmed.Select(x => new AugmentChoice(x.Key, x.Value)).ToArray(),
+            openRound, revision, options.ToArray());
+    }
+}

@@ -21,6 +21,7 @@ if (args.Contains("--self-test"))
         !mayhem.Self.ItemIds.Contains(220013))
         throw new Exception("Mayhem localization or mode test failed.");
     Console.WriteLine("PASS: session parsing, identity, items, teams, gold, KIWI mode and localized names");
+    AugmentSessionTests.Run();
     return 0;
 }
 
