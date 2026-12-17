@@ -136,4 +136,6 @@ Evidence (Windows 11, .NET 10.0.405, zh-Hans-CN OCR installed):
 
 Decisions: zh_MY is the primary locale (verified against fixture); icons corroborate but never veto an exact client-locale title; numbers in AI output absent from the input are flagged as warnings (not rejected); fake provider never ranks.
 
+Follow-up (same day, after reviewing the user's Live Client field dump): fixed the demo provider treating "非终极技能" / "无法使用终极技能" as ultimate synergy (`EffectText.Ultimate`, tested). Added saved-`allgamedata` import: the `GameSession` parser now reads level, `championStats`, `abilities.R.abilityLevel`, player levels and allies, keyed by `rawChampionName` (the localized name may be garbled). These feed `AnalysisContext` stats, ultimate rank and a haste-based ultimate cooldown estimate. The import is for offline review only; IDs are not retained. Evidence: `LolAi.Tests` → 43 passed, 0 failed; Probe/OcrProbe self-tests PASS; UI smoke test PASS.
+
 Outstanding blockers: real screenshot OCR validation (user images), real OpenAI run and usage (user key), redistribution terms review, Riot-root TLS, overlay window tracking, GitHub CI run for this branch, P1/P2 items.

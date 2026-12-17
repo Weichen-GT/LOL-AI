@@ -32,6 +32,8 @@ internal sealed class AnalysisWindow : Window
     RecognitionReport? report;
     AnalysisContext? pendingContext;
     bool demoScenario;
+    ChampionStats? importedStats;
+    int? importedUltimateRank;
 
     // Header
     readonly TextBlock status = new() { Foreground = Muted, TextWrapping = TextWrapping.Wrap };
@@ -157,7 +159,7 @@ internal sealed class AnalysisWindow : Window
         champion.SelectionChanged += (_, _) => OnChampionChanged();
         champion.LostKeyboardFocus += (_, _) => OnChampionChanged();
         s.Children.Add(Row(Label("英雄"), Sized(champion, 170), Label("等级"), level));
-        s.Children.Add(Row(fromStart, Btn("新对局", (_, _) => NewSession(true))));
+        s.Children.Add(Row(fromStart, Btn("新对局", (_, _) => NewSession(true)), Btn("导入对局 JSON…", (_, _) => ImportGameJson())));
         s.Children.Add(Section("已确认的前序海克斯"));
         s.Children.Add(history);
         s.Children.Add(Row(Label("第"), manualRound, Label("轮"), Sized(manualAugment, 170), Btn("手动补录", (_, _) => AddManual())));
@@ -436,8 +438,44 @@ internal sealed class AnalysisWindow : Window
         pendingContext = null;
         roundBox.Text = "1";
         manualRound.Text = "1";
+        importedStats = null;
+        importedUltimateRank = null;
         RefreshSession();
         if (announce) SetStatus($"新对局：{key}。记录仅保存在内存中，关闭程序即清除。", Good);
+    }
+
+    // Imports a SAVED Live Client allgamedata file for offline review (e.g. saved with
+    // `curl.exe -k -s https://127.0.0.1:2999/liveclientdata/allgamedata -o game.json`).
+    // Player names/Riot IDs are only used to find "self" and are not kept or sent.
+    void ImportGameJson()
+    {
+        var dialog = new OpenFileDialog { Filter = "对局数据 (*.json)|*.json", Title = "选择已保存的 allgamedata JSON（仅离线复盘）" };
+        if (dialog.ShowDialog(this) != true) return;
+        GameSession game;
+        try
+        {
+            if (new FileInfo(dialog.FileName).Length > 5_000_000) throw new InvalidDataException("文件过大。");
+            game = GameSession.Parse(File.ReadAllText(dialog.FileName));
+        }
+        catch (Exception e) when (e is IOException or InvalidDataException or System.Text.Json.JsonException or KeyNotFoundException or InvalidOperationException)
+        {
+            SetStatus("无法读取对局数据：" + e.Message, Bad);
+            return;
+        }
+        if (game.Self is not { } self) { SetStatus("文件中无法匹配到自己（activePlayer），未导入。", Warn); return; }
+        var champ = services.ChampionsLoaded ? services.DataDragon.FindChampion(self.ChampionKey) : null;
+        champion.Text = champ is null ? self.ChampionKey : $"{champ.Name} {champ.Key}";
+        OnChampionChanged();
+        level.Text = game.SelfLevel?.ToString() ?? "";
+        items.Text = string.Join(", ", self.ItemIds);
+        allies.Text = string.Join(", ", game.Allies.Select(p => p.ChampionKey));
+        enemies.Text = string.Join(", ", game.Enemies.Select(p => p.ChampionKey));
+        importedStats = game.SelfStats;
+        importedUltimateRank = game.UltimateRank;
+        demoScenario = false;
+        RefreshSession();
+        SetStatus($"已导入（模式 {game.Mode}{(game.IsMayhem ? "" : "，不是海克斯大乱斗")}）：等级 {game.SelfLevel}，技能急速 {game.SelfStats?.AbilityHaste:0}，大招等级 {game.UltimateRank}；" +
+            "玩家名称未保存。海克斯不在该数据中，仍需截图或手动记录。仅用于赛后/离线复盘。", game.IsMayhem ? Good : Warn);
     }
 
     void AddManual()
@@ -497,7 +535,8 @@ internal sealed class AnalysisWindow : Window
         var all = Items(c);
         chosen.ItemsSource = snap.Options.Select(id => all.First(i => i.Entry.Id == id)).ToArray();
         sessionInfo.Text = $"英雄 {snap.ChampionKey} · 当前轮次 {(snap.OpenRound?.ToString() ?? "无")} · 选项版本 {snap.Revision} · " +
-            (snap.HistoryComplete ? "前序记录完整" : "前序记录不完整（分析会注明）") + (demoScenario ? " · 演示场景（合成）" : "");
+            (snap.HistoryComplete ? "前序记录完整" : "前序记录不完整（分析会注明）") +
+            (importedStats is null ? "" : $" · 已导入属性（技能急速 {importedStats.AbilityHaste:0}，大招等级 {importedUltimateRank}）") + (demoScenario ? " · 演示场景（合成）" : "");
     }
 
     void LoadDemo()
@@ -550,7 +589,8 @@ internal sealed class AnalysisWindow : Window
             .Select(x => services.ChampionsLoaded ? services.DataDragon.FindChampion(x.Trim())?.Key ?? x.Trim() : x.Trim())];
         try
         {
-            return AnalysisContext.Build(c, snap, new ChampionFact(key, champ?.Name, ultimate), lvl, Champs(allies), Champs(enemies), itemRefs, pref, notes.Text);
+            return AnalysisContext.Build(c, snap, new ChampionFact(key, champ?.Name, ultimate), lvl, Champs(allies), Champs(enemies), itemRefs, pref, notes.Text,
+                importedStats, importedUltimateRank);
         }
         catch (Exception e) when (e is InvalidOperationException or ArgumentException) { error = e.Message; return null; }
     }

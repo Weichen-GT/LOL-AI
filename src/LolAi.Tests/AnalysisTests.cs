@@ -79,6 +79,41 @@ internal static class AnalysisTests
             T.Check(Preferences.Guidance(Prefs[0]).Contains("终极技能急速与普通技能急速") && Preferences.Guidance(Prefs[0]).Contains("不承诺零冷却"), "haste distinction");
         });
 
+        await T.Case("effect text: non-ultimate and cannot-use-ultimate are not ultimate synergy", () =>
+        {
+            T.Equal(UltimateRelation.Affects, EffectText.Ultimate(c.Get("ARAM_UltimateRevolution")!.Description), "revolution");
+            T.Equal(UltimateRelation.ExcludesUltimate, EffectText.Ultimate(c.Get("ARAM_SkilledSniper")!.Description), "sniper: 非终极技能");
+            T.Equal(UltimateRelation.Blocks, EffectText.Ultimate("获得额外技能伤害、治疗、护盾和技能加速，但你无法使用终极技能。"), "back to basics (synthetic text)");
+            T.Equal(UltimateRelation.None, EffectText.Ultimate(c.Get("ARAM_CelestialBody")!.Description), "celestial body");
+            T.Equal(UltimateRelation.Affects, EffectText.Ultimate("非常强大。施放终极技能后获得护盾。"), "非 not adjacent");
+        });
+
+        await T.Case("live client JSON: level, stats, ultimate rank, teams; IDs not retained", () =>
+        {
+            var game = GameSession.Parse("""
+            {"activePlayer":{"riotId":"Synthetic#NA1","level":8,"currentGold":1604.3,
+              "abilities":{"R":{"abilityLevel":2,"displayName":"x"}},
+              "championStats":{"abilityHaste":25.0,"abilityPower":0,"attackDamage":120.5,"attackSpeed":1.234,"critChance":0.25,"maxHealth":1500}},
+             "gameData":{"gameMode":"KIWI","gameTime":600},
+             "allPlayers":[
+              {"riotId":"Synthetic#NA1","championName":"???","rawChampionName":"game_character_displayname_Ashe","team":"CHAOS","level":8,"items":[{"itemID":3031},{"itemID":220013}]},
+              {"riotId":"Ally#NA1","championName":"x","rawChampionName":"game_character_displayname_Sivir","team":"CHAOS","level":7,"items":[]},
+              {"riotId":"Foe#NA1","championName":"x","rawChampionName":"game_character_displayname_Akshan","team":"ORDER","level":8,"items":[],"runes":null}]}
+            """);
+            T.Check(game.IsMayhem && game.SelfLevel == 8 && game.UltimateRank == 2 && game.SelfStats!.AbilityHaste == 25, "parsed");
+            T.Check(game.Self!.ChampionKey == "Ashe" && game.Allies.Single().ChampionKey == "Sivir" && game.Enemies.Single().ChampionKey == "Akshan", "teams by raw key");
+            var s = new AugmentSession(c.Version, "Ashe", true);
+            s.ObserveOptions(1, ["ARAM_UltimateRevolution"]);
+            var ctx = AnalysisContext.Build(c, s.Snapshot(), new("Ashe", "艾希", new("魔法水晶箭", "100/80/60", null, "")), game.SelfLevel,
+                game.Allies.Select(p => p.ChampionKey), game.Enemies.Select(p => p.ChampionKey), [], null, null, game.SelfStats, game.UltimateRank);
+            var json = ctx.ToPromptJson();
+            T.Check(json.Contains("\"abilityHaste\":25") && json.Contains("\"ultimateRank\":2") && !json.Contains("Synthetic") && !json.Contains("#"), json);
+            T.Check(ctx.UltimateCooldownEstimate()!.StartsWith("64秒"), "80 × 100/125 = 64");
+            var teemo = ctx with { Champion = new("Teemo", null, new("毒性陷阱", "0.25", 3, "")), UltimateRank = 1 };
+            T.Check(teemo.UltimateCooldownEstimate() is null, "no cooldown estimate for charge-based ultimates");
+            T.Check(ctx.Hash("m", "p") != (ctx with { Stats = game.SelfStats with { AbilityHaste = 40 } }).Hash("m", "p"), "stats in hash");
+        });
+
         await T.Case("analyzer: fake provider end-to-end, repeated analysis uses cache", async () =>
         {
             var fake = new FakeAiProvider();
@@ -238,7 +273,9 @@ internal static class AnalysisTests
                 var outcome = await analyzer.AnalyzeAsync(ctx, default);
                 T.Equal(AnalysisStatus.Completed, outcome.Status, champ);
                 var expectsUlt = champ != "Sivir";
-                T.Check(outcome.Result!.Options[0].Synergies.Contains("终极技能") == expectsUlt, $"{champ} preference handling");
+                T.Check(outcome.Result!.Options[0].Synergies.Contains("大招频率偏好相关") == expectsUlt, $"{champ} preference handling");
+                T.Check(!outcome.Result.Options[1].Synergies.Contains("偏好相关") &&
+                    outcome.Result.Options[1].Synergies.Contains("非终极技能") == expectsUlt, $"{champ}: 狙击精英 (non-ultimate) is not ultimate synergy");
                 Console.WriteLine($"      {champ}: input≈{ctx.ToPromptJson().Length} chars | " +
                     string.Join(" | ", outcome.Result.Options.Select(o => $"{c.DisplayName(o.Id)}: {o.Synergies}")));
             }

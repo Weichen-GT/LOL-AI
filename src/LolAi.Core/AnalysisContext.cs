@@ -36,7 +36,7 @@ public sealed record AnalysisContext(
     string CatalogVersion, string Mode, int Round, int Revision,
     ChampionFact Champion, int? Level, string[] Allies, string[] Enemies, ItemRef[] Items,
     AugmentFact[] Confirmed, bool HistoryComplete, AugmentFact[] Options,
-    string? PreferenceGuidance, string? Notes)
+    string? PreferenceGuidance, string? Notes, ChampionStats? Stats = null, int? UltimateRank = null)
 {
     public const int MaxNotesLength = 200;
     static readonly JsonSerializerOptions Canonical = new()
@@ -72,6 +72,14 @@ public sealed record AnalysisContext(
         champion = new { key = Champion.Key, name = Champion.Name,
             ultimate = Champion.Ultimate is { } u ? new { name = u.Name, cooldown = u.Cooldown, maxCharges = u.MaxCharges } : null },
         level = Level,
+        stats = Stats is { } st ? new
+        {
+            abilityHaste = R(st.AbilityHaste), abilityPower = R(st.AbilityPower), attackDamage = R(st.AttackDamage),
+            attackSpeed = R(st.AttackSpeed, 2), critChance = R(st.CritChance, 2), maxHealth = R(st.MaxHealth),
+            armor = R(st.Armor), magicResist = R(st.MagicResist), moveSpeed = R(st.MoveSpeed)
+        } : null,
+        ultimateRank = UltimateRank,
+        ultimateCooldownEstimate = UltimateCooldownEstimate(),
         allies = Allies.Length == 0 ? null : Allies,
         enemies = Enemies.Length == 0 ? null : Enemies,
         items = Items.Length == 0 ? null : Items.Select(i => i.Verified ? $"{i.Id}:{i.Name}" : $"{i.Id}:未验证").ToArray(),
@@ -85,10 +93,27 @@ public sealed record AnalysisContext(
         notes = Notes
     }, Canonical);
 
+    static double? R(double? v, int digits = 0) => v is { } x ? Math.Round(x, digits) : null;
+
+    // Base ultimate cooldown at the current rank reduced by general ability haste only:
+    // cd × 100 / (100 + haste). Excludes ultimate-specific haste, resets and charge mechanics.
+    public string? UltimateCooldownEstimate()
+    {
+        if (Champion.Ultimate is { MaxCharges: not null }) return null;   // charge-based (e.g. Teemo): cooldown field is not recovery time
+        if (Champion.Ultimate?.Cooldown is not { } burn || UltimateRank is not int rank || rank < 1 ||
+            Stats?.AbilityHaste is not double haste || haste < 0) return null;
+        var parts = burn.Split('/');
+        if (rank > parts.Length || !double.TryParse(parts[rank - 1], System.Globalization.NumberStyles.Float,
+                System.Globalization.CultureInfo.InvariantCulture, out var cd)) return null;
+        var estimate = cd * 100 / (100 + haste);
+        return $"{estimate.ToString("0.#", System.Globalization.CultureInfo.InvariantCulture)}秒（{rank}级基础{parts[rank - 1]}秒，按通用技能急速{haste:0}估算；不含终极技能急速、重置与充能）";
+    }
+
     public static AnalysisContext Build(AugmentCatalog catalog, AugmentSnapshot snapshot, ChampionFact champion,
         int? level, IEnumerable<string> allies, IEnumerable<string> enemies, IEnumerable<ItemRef> items,
-        ChampionPreference? preference, string? notes)
+        ChampionPreference? preference, string? notes, ChampionStats? stats = null, int? ultimateRank = null)
     {
+        if (ultimateRank is < 0 or > 3) throw new ArgumentOutOfRangeException(nameof(ultimateRank));
         if (snapshot.CatalogVersion != catalog.Version) throw new InvalidOperationException("Session and catalog versions differ.");
         if (snapshot.OpenRound is not int round || snapshot.Options.Length == 0)
             throw new InvalidOperationException("No confirmed options to analyze for the current round.");
@@ -107,6 +132,6 @@ public sealed record AnalysisContext(
             [.. items.DistinctBy(i => i.Id)],
             [.. snapshot.Confirmed.Select(c => Fact(c.Id, c.Round))], snapshot.HistoryComplete,
             [.. snapshot.Options.Select(id => Fact(id))],
-            preference is null ? null : $"{preference.Goal}；{Preferences.Guidance(preference)}", notes);
+            preference is null ? null : $"{preference.Goal}；{Preferences.Guidance(preference)}", notes, stats, ultimateRank);
     }
 }

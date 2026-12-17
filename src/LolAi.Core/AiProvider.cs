@@ -190,13 +190,15 @@ public sealed class FakeAiProvider : IAiProvider
             var effect = o.GetProperty("effect").GetString() ?? "";
             var complete = o.GetProperty("effectComplete").GetBoolean();
             var first = effect.Split('\n', '。')[0].Trim();
-            var ult = effect.Contains("终极技能") || effect.Contains("大招");
+            var ult = EffectText.Ultimate(effect);
             options.Add(new JsonObject
             {
                 ["id"] = o.GetProperty("id").GetString(),
                 ["strengths"] = first.Length == 0 ? "效果文本缺失" : Clip("效果要点：" + first, 80),
                 ["tradeoffs"] = "演示模式不评估取舍。",
-                ["synergies"] = prefersUlt && ult ? "效果涉及终极技能，与大招频率偏好相关（需核实具体数值）。"
+                ["synergies"] = prefersUlt && ult == UltimateRelation.Blocks ? "效果会阻止使用终极技能，与大招频率偏好冲突。"
+                    : prefersUlt && ult == UltimateRelation.Affects ? "效果涉及终极技能，与大招频率偏好相关（需核实具体数值）。"
+                    : prefersUlt && ult == UltimateRelation.ExcludesUltimate ? "效果只作用于非终极技能，不直接提升大招频率。"
                     : confirmed.Length > 0 ? $"需人工比较与已选「{string.Join("、", confirmed)}」的关系。" : "无已确认的前序海克斯。",
                 ["uncertainty"] = (complete ? "" : "部分数值未知。") + (historyComplete ? "" : "前序选择不完整。") is { Length: > 0 } u ? u : "仅依据目录文本。"
             });
@@ -210,4 +212,27 @@ public sealed class FakeAiProvider : IAiProvider
     }
 
     static string Clip(string s, int n) => s.Length <= n ? s : s[..n] + "…";
+}
+
+public enum UltimateRelation { None, Affects, ExcludesUltimate, Blocks }
+
+public static class EffectText
+{
+    static readonly string[] Blockers = ["无法使用", "不能使用", "无法施放", "不能施放"];
+
+    // Classifies how a catalog effect text relates to the ultimate. "非终极技能" (non-ultimate)
+    // and "无法使用终极技能" (cannot use) must not be read as ultimate synergy.
+    public static UltimateRelation Ultimate(string effect)
+    {
+        bool affects = false, excludes = false;
+        foreach (var term in new[] { "终极技能", "大招" })
+            for (var i = effect.IndexOf(term, StringComparison.Ordinal); i >= 0; i = effect.IndexOf(term, i + term.Length, StringComparison.Ordinal))
+            {
+                var before = effect[Math.Max(0, i - 4)..i];
+                if (Blockers.Any(before.EndsWith)) return UltimateRelation.Blocks;
+                if (before.EndsWith('非')) excludes = true;
+                else affects = true;
+            }
+        return affects ? UltimateRelation.Affects : excludes ? UltimateRelation.ExcludesUltimate : UltimateRelation.None;
+    }
 }
