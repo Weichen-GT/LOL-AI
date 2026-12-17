@@ -46,7 +46,7 @@ public sealed record AnalysisContext(
     string CatalogVersion, string Mode, int Round, int Revision,
     ChampionFact Champion, int? Level, string[] Allies, string[] Enemies, ItemRef[] Items,
     AugmentFact[] Confirmed, bool HistoryComplete, AugmentFact[] Options,
-    string? PreferenceGuidance, string? Notes, ChampionStats? Stats = null, int? UltimateRank = null)
+    string? PreferenceGuidance, string? Notes, ChampionStats? Stats = null, int? UltimateRank = null, string[]? Combos = null)
 {
     public const int MaxNotesLength = 200;
     static readonly JsonSerializerOptions Canonical = new()
@@ -105,6 +105,7 @@ public sealed record AnalysisContext(
         },
         options = Options.Select(o => new { id = o.Id, name = o.Name, rarity = o.Rarity, effect = o.Effect, effectComplete = o.EffectComplete, ultimate = o.Ultimate }),
         preference = PreferenceGuidance,
+        combos = Combos is { Length: > 0 } ? Combos : null,
         notes = Notes
     }, Canonical);
 
@@ -152,6 +153,7 @@ public sealed record AnalysisContext(
             [.. items.DistinctBy(i => i.Id)],
             [.. snapshot.Confirmed.Select(c => Fact(c.Id, c.Round))], snapshot.HistoryComplete,
             [.. snapshot.Options.Select(id => Fact(id))],
-            preference is null ? null : $"{preference.Goal}；{Preferences.Guidance(preference)}", notes, stats, ultimateRank);
+            preference is null ? null : $"{preference.Goal}；{Preferences.Guidance(preference)}", notes, stats, ultimateRank,
+            [.. catalog.Combos.Match(champion.Key, snapshot.Options.Concat(snapshot.Confirmed.Select(c => c.Id))).Select(c => ChampionCombos.Describe(c, catalog))]);
     }
 }

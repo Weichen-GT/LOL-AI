@@ -160,6 +160,58 @@ internal static class AnalysisTests
                 "rule ranking: frequency > effect > unrelated > excludes: " + string.Join(",", outcome.Result.Ranking));
         });
 
+        await T.Case("champion combos: config validated, matched on offered augments, sent to the prompt", () =>
+        {
+            var cat = CatalogTests.Excerpt();
+            var warnings = new List<string>();
+            ChampionCombos.Load("config/champion-combos.json", cat, warnings);
+            T.Check(warnings.All(w => w.Contains("不在当前目录")), "shipped file: only entries outside the excerpt skipped: " + string.Join("; ", warnings));
+            var path = Path.Combine(Path.GetTempPath(), "lolai-combos-" + Guid.NewGuid().ToString("N") + ".json");
+            File.WriteAllText(path, """
+                {"schemaVersion":1,"entries":[
+                  {"champion":"Ashe","augments":["ArcaneAxiom"],"skillPoints":"E4","note":"n","simulated":"1.5秒","verification":"web+simulated","sources":["https://example.org/a"]},
+                  {"champion":"Ashe","augments":["ARAM_ItsCritical"],"skillPoints":"x","note":"n","simulated":"s","verification":"web+simulated","sources":[]},
+                  {"champion":"Ashe","augments":["ARAM_SkilledSniper"],"skillPoints":"x","note":"n","simulated":"s","verification":"guess","sources":[]},
+                  {"champion":"Jinx","augments":["ArcaneAxiom"],"skillPoints":"x","note":"n","simulated":"s","verification":"simulated","sources":[]}]}
+                """);
+            var w2 = new List<string>();
+            cat.Combos = ChampionCombos.Load(path, cat, w2);
+            File.Delete(path);
+            T.Equal(2, cat.Combos.Entries.Count, "web entry without sources and unknown verification dropped: " + string.Join("; ", w2));
+            T.Equal(1, cat.Combos.Match("ashe", ["ArcaneAxiom", "X"]).Length, "matched by champion (case-insensitive) and augment");
+            T.Equal(0, cat.Combos.Match("Ashe", ["ARAM_ItsCritical"]).Length, "no combo for these options");
+            var s = new AugmentSession(cat.Version, "Ashe", true);
+            s.ObserveOptions(1, ["ARAM_ItsCritical", "ArcaneAxiom", "ARAM_SkilledSniper"]);
+            var prompt = AnalysisContext.Build(cat, s.Snapshot(), new("Ashe", "艾希", null), 9, [], [], [], null, null).ToPromptJson();
+            T.Check(prompt.Contains("\"combos\":[") && prompt.Contains("加点：E4") && prompt.Contains("网络来源，机制已用数据核对"), prompt);
+            var none = new AugmentSession(cat.Version, "Ashe", true);
+            none.ObserveOptions(1, ["ARAM_ItsCritical", "ARAM_SkilledSniper", "ARAM_UltimateUnstoppable"]);
+            T.Check(!AnalysisContext.Build(cat, none.Snapshot(), new("Ashe", "艾希", null), 9, [], [], [], null, null).ToPromptJson().Contains("combos"), "omitted when nothing matches");
+            return Task.CompletedTask;
+        });
+
+        await T.Case("ultimate simulator: cooldown formula, Archmage threshold, resets, charges", () =>
+        {
+            // Synthetic spells: R 100/80/60, E 90/80/70/60/50 (plain cooldown), W 10.
+            SpellTiming[] sp = [new("W", [0, 10, 10, 10, 10, 10]), new("E", [0, 90, 80, 70, 60, 50]), new("R", [0, 100, 80, 60])];
+            int[] ranks = [5, 4, 3];
+            var none = UltimateSimulator.Run(sp, ranks, 100, 0, new());
+            T.Check(Math.Abs(none.MeanInterval - 30) < 0.3, $"no augments: R every 60×100/200 = 30 s ({none.MeanInterval:0.00})");
+            T.Check(Math.Abs(UltimateSimulator.Run(sp, ranks, 100, 50, new()).MeanInterval - 24) < 0.3, "ultimate haste only on R: 60×100/250 = 24 s");
+            var rE = new HashSet<string> { "R", "E" };
+            double Loop(double ah, int eRank) => UltimateSimulator.Run(sp, [5, eRank, 3], ah, 0, new(Archmage: true), RefundPool.OnCooldownOnly, cast: rE).MeanInterval;
+            // R↔E refunds of 30% base sustain both when 0.3 ≥ 100/(100+AH) and bases match: AH ≥ 233 with E rank 4 (60 = 60).
+            T.Check(Loop(240, 4) < 2 && Loop(150, 4) > 4, $"Archmage loop threshold near 233 AH ({Loop(240, 4):0.0}s vs {Loop(150, 4):0.0}s)");
+            T.Check(Loop(240, 4) < Loop(240, 5) && Loop(240, 4) < Loop(240, 1), $"E rank 4 (base = R base) beats 5 and 1 ({Loop(240, 4):0.0}/{Loop(240, 5):0.0}/{Loop(240, 1):0.0})");
+            var rev = UltimateSimulator.Run(sp, ranks, 100, 0, new(UltimateRevolution: true));
+            T.Check(rev.UltimatesPerMinute > none.UltimatesPerMinute + 0.6, $"Ultimate Revolution adds a cast per 75 s ({rev.UltimatesPerMinute:0.00} vs {none.UltimatesPerMinute:0.00})");
+            var over = UltimateSimulator.Run(sp, ranks, 100, 0, new(OverloadedOnR: true));
+            T.Check(over.MeanInterval < 6, $"Overloaded on R: every other cast resets R ({over.MeanInterval:0.0}s)");
+            SpellTiming[] teemo = [new("R", [0, 0.25, 0.25, 0.25], [3, 3, 4, 5], [0, 35, 30, 25])];
+            var shrooms = UltimateSimulator.Run(teemo, [3], 0, 0, new());
+            T.Check(Math.Abs(shrooms.MeanInterval - 25) < 0.5, $"charge R: one charge per 25 s at rank 3 ({shrooms.MeanInterval:0.0}s)");
+        });
+
         await T.Case("effect text: non-ultimate and cannot-use-ultimate are not ultimate synergy", () =>
         {
             T.Equal(UltimateRelation.Affects, EffectText.Ultimate(c.Get("ARAM_UltimateRevolution")!.Description), "revolution");

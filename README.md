@@ -37,6 +37,8 @@ The model then picks 3 candidates in order with a short reason each.
 - *Item links* (`config/augment-items.json`): quest and upgrade augments name their items; those items are recommended first and quest items are built into every plan.
 - The model also gets the champion's passive and Q/W/E/R descriptions.
 
+**Near-infinite ultimate combos** (`config/champion-combos.json`, `src/LolAi.Core/UltimateSimulator.cs`): a Monte Carlo cast loop on the patch's real Q/W/E/R cooldowns, charges and recharge times (CommunityDragon champion bins) and augment values (kiwi.bin.json). It models Archmage (大法师), Ultimate Revolution, Ultimate Awakening, Overloaded on R, Mystic Punch and the haste augments. For each combination of up to 3 augments it searches level-18 skill points and which basic abilities to hold back. The results are upper bounds (cast times, mana and deaths ignored), with item haste from the default ultimate build. Entries are marked "simulated" or "web+simulated" and list their sources and stated assumptions. When a card in the offer matches an entry, the model receives that entry, including skill points. Examples: Ashe with Archmage needs E at rank 4 (60 s recharge = rank-3 R) and about 233 ability haste; E rank 1 does not sustain the loop. Karthus cannot reach a near-infinite ultimate (best about 15 s). Reproduce: `dotnet run --project src/LolAi.Probe -c Release -- --ult-combos Ashe` or `--ult-sim Ashe --ah 233 --aug archmage`.
+
 **Limitations:** reasoning is mechanical, not based on real match outcomes; the item rules are coarse (enemy type from the first role tag only, simple keyword matching); Mayhem-only item variants are excluded; real-game quality of the reasons is not yet verified.
 
 ## Offline screenshot analysis
@@ -66,7 +68,7 @@ dotnet run --project src/LolAi.AiProbe                                          
 ## Tests
 
 ```powershell
-dotnet run --project src/LolAi.Tests              # 61 unit/integration/synthetic-OCR/live/item tests; fake providers, no network
+dotnet run --project src/LolAi.Tests              # 63 unit/integration/synthetic-OCR/live/item/simulator tests; fake providers, no network
 dotnet run --project src/LolAi.Probe -- --self-test
 dotnet run --project src/LolAi.OcrProbe -- --self-test
 dotnet build src/LolAi.Windows -c Release; src\LolAi.Windows\bin\Release\net10.0-windows10.0.19041.0\LolAi.Windows.exe --smoke-test smoke.png

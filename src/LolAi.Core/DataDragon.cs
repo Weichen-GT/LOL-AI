@@ -169,6 +169,18 @@ public sealed partial class DataDragon(SafeDownloader downloader, string root)
         return info with { ChargesByRank = maxAmmo?.Select(x => (int)x).ToArray(), RechargeByRank = recharge };
     }
 
+    // Q/W/E/R cooldowns, charges and charge recharge by rank (index = rank, 0 unused) from the patch's champion bin.
+    public async Task<SpellTiming[]> SpellTimingsAsync(string championKey, CancellationToken ct)
+    {
+        if (!champions.ContainsKey(championKey) || !KeyPattern().IsMatch(championKey)) return [];
+        var lower = championKey.ToLowerInvariant();
+        var patch = string.Join('.', Version.Split('.').Take(2));
+        using var doc = JsonDocument.Parse(await downloader.GetCachedAsync(
+            new($"https://raw.communitydragon.org/{patch}/game/data/characters/{lower}/{lower}.bin.json"),
+            CachePath($"bin-{lower}.json"), 1 << 24, ct));
+        return SpellTiming.FromBin(doc.RootElement, championKey);
+    }
+
     public string? IconPath(string kind, string file) =>
         Version.Length == 0 || !IconFile().IsMatch(file) || kind is not ("champion" or "item") ? null : Cdn($"img/{kind}/{file}");
 

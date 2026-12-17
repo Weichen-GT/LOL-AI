@@ -14,6 +14,7 @@
   <ItemGroup>
     <None Include="../../config/champion-preferences.json" Link="config/champion-preferences.json" CopyToOutputDirectory="PreserveNewest" />
     <None Include="../../config/augment-ultimate.json" Link="config/augment-ultimate.json" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="../../config/champion-combos.json" Link="config/champion-combos.json" CopyToOutputDirectory="PreserveNewest" />
     <None Include="../../config/augment-items.json" Link="config/augment-items.json" CopyToOutputDirectory="PreserveNewest" />
     <None Include="../../config/ocr-fixtures/*.json" Link="config/ocr-fixtures/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
     <None Include="../../config/catalog-excerpts/*.json" Link="config/catalog-excerpts/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />

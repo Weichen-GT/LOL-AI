@@ -84,6 +84,16 @@ internal sealed class AppServices : IDisposable
         }
         try
         {
+            var comboWarnings = new List<string>();
+            Catalog!.Combos = ChampionCombos.Load(Path.Combine(ConfigDirectory, "champion-combos.json"), Catalog, comboWarnings);
+            warnings.AddRange(CatalogIsExcerpt ? comboWarnings.Where(w => !w.Contains("不在当前目录")) : comboWarnings);
+        }
+        catch (Exception e) when (e is IOException or InvalidDataException or System.Text.Json.JsonException)
+        {
+            warnings.Add($"英雄组合文件无法读取（{e.Message}）；不使用组合经验。");
+        }
+        try
+        {
             realm ??= Catalog!.Data.Patch + ".1";
             await DataDragon.LoadAsync(realm, ct);
             ChampionsLoaded = true;
