@@ -15,13 +15,13 @@ public sealed record AnalysisOutcome(AnalysisStatus Status, string ContextHash, 
     public bool HasResult => Result is not null;
 }
 
-public sealed record AnalyzerOptions(int MaxOutputTokens = 300, int MaxCallsPerSession = 12, int CacheSize = 32)
+public sealed record AnalyzerOptions(int MaxOutputTokens = 800, int MaxCallsPerSession = 12, int CacheSize = 32)
 {
     public static AnalyzerOptions FromEnvironment()
     {
         static int Read(string name, int fallback, int min, int max) =>
             int.TryParse(Environment.GetEnvironmentVariable(name), out var v) && v >= min && v <= max ? v : fallback;
-        return new(Read("LOLAI_MAX_OUTPUT_TOKENS", 300, 64, 4000), Read("LOLAI_MAX_CALLS", 12, 0, 200));
+        return new(Read("LOLAI_MAX_OUTPUT_TOKENS", 800, 64, 4000), Read("LOLAI_MAX_CALLS", 12, 0, 200));
     }
 }
 

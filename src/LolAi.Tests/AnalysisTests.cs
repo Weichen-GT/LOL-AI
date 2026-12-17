@@ -216,7 +216,7 @@ internal static class AnalysisTests
             T.Equal("Bearer", request.Headers.Authorization!.Scheme, "auth header");
             using var doc = JsonDocument.Parse(body!);
             var root = doc.RootElement;
-            T.Check(!root.GetProperty("store").GetBoolean() && root.GetProperty("max_output_tokens").GetInt32() == 300, "store=false, 300 tokens");
+            T.Check(!root.GetProperty("store").GetBoolean() && root.GetProperty("max_output_tokens").GetInt32() == 800, "store=false, 800 tokens");
             T.Check(root.GetProperty("text").GetProperty("format").GetProperty("strict").GetBoolean(), "strict schema");
             T.Equal("low", root.GetProperty("reasoning").GetProperty("effort").GetString(), "reasoning effort");
             T.Check(!body!.Contains("sk-test-not-real"), "key never in body");

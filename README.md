@@ -64,7 +64,7 @@ OCR tests are reported as SKIP when the Simplified Chinese OCR capability is not
 ## Known blockers
 
 - Real-world OCR accuracy needs your own screenshots. Run `LolAi.OcrProbe` on the original 716x855 cropped fixture and on full-resolution selection screens (not committed).
-- Real OpenAI usage and cost must be measured with your own key (`docs/AI_SETUP.md`). The default model `gpt-5.4-mini` and the `reasoning.effort=low` parameter are unverified against your account.
+- OpenAI verified with the user's key: `gpt-5.4-mini`, reasoning `none`, about 700–1,100 input and 120–400 output tokens per request (`docs/AI_SETUP.md`).
 - Catalog/icon redistribution terms are not legally reviewed (`docs/CATALOG.md`).
 - Riot-root TLS for the local Live Client API is implemented but not yet checked against a real game certificate.
 

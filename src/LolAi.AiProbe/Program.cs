@@ -12,6 +12,31 @@ if (options is null)
 }
 
 var catalog = AugmentCatalog.Parse(File.ReadAllText("config/catalog-excerpts/kiwi-16.24-zh_my-excerpt.json"));
+
+if (args.Contains("--items"))
+{
+    // One billable item request: real Data Dragon items, SYNTHETIC Ashe game (allies/enemies/items invented).
+    using var ddHttp = SafeDownloader.CreateClient();
+    var downloader = new SafeDownloader(ddHttp);
+    var realm = await new CatalogStore(downloader, CatalogStore.DefaultRoot).GetRealmVersionAsync(CancellationToken.None);
+    var dd = new DataDragon(downloader, CatalogStore.DefaultRoot);
+    await dd.LoadAsync(realm, CancellationToken.None);
+    TeamMember M(string key) => new(key, dd.FindChampion(key)?.Tags ?? []);
+    var ashe = dd.FindChampion("Ashe")!;
+    var augment = catalog.Get("ARAM_UltimateRevolution")!;
+    var itemContext = ItemAdvisor.BuildContext(catalog.Data.Patch, new ChampionFact("Ashe", ashe.Name, await dd.UltimateAsync("Ashe", CancellationToken.None)),
+        ashe.Tags, 9, null, [M("Sivir"), M("Karthus")], [M("Brand"), M("Lux"), M("Malphite"), M("Zed")], [dd.Item(3006)],
+        [new AugmentFact(augment.Id, augment.Name(catalog.Data.PrimaryLocale), augment.Rarity.ToString(), augment.Description, true)],
+        Preferences.Load("config/champion-preferences.json").First(p => p.ChampionKey == "Ashe"), dd.CompletedItems);
+    using var itemHttp = OpenAiResponsesProvider.CreateClient();
+    var advisor = new ItemAdvisor(new OpenAiResponsesProvider(itemHttp, options));
+    Console.WriteLine($"Items | {options.Model} | {itemContext.Candidates.Length} candidates | input {itemContext.ToPromptJson().Length} chars | synthetic game");
+    var items = await advisor.RecommendAsync(itemContext, CancellationToken.None);
+    Console.WriteLine($"{(items.Ok ? "OK" : "FAILED")}: {items.Message} | usage input {items.Usage.InputTokens}, output {items.Usage.OutputTokens} (reasoning {items.Usage.ReasoningTokens})");
+    foreach (var pick in items.Advice?.Picks ?? []) Console.WriteLine($"- {pick.Name} ({pick.Id}): {pick.Reason}");
+    if (items.Advice is { } adv) Console.WriteLine("Basis: " + adv.Basis + string.Concat(adv.Warnings.Select(w => "\nWARN: " + w)));
+    return items.Ok ? 0 : 1;
+}
 var session = new AugmentSession(catalog.Version, "Ashe", true);
 session.ConfirmManual(1, "ARAM_escAPADe");
 session.ObserveOptions(2, ["ARAM_UltimateRevolution", "ARAM_StuckInHereWithMe", "ARAM_CelestialBody"]);

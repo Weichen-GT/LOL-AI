@@ -167,7 +167,7 @@ public sealed class ItemAdvisor(IAiProvider provider, int maxCallsPerSession = 8
         CallsThisSession++;
         var input = context.ToPromptJson();
         AiResponse response;
-        try { response = await provider.CompleteAsync(new(Instructions, input, "item_recommendation", Schema(), 350), ct); }
+        try { response = await provider.CompleteAsync(new(Instructions, input, "item_recommendation", Schema(), 600), ct); }
         catch (AiProviderException e)
         {
             SessionUsage = SessionUsage.Add(e.Usage ?? AiUsage.Zero);

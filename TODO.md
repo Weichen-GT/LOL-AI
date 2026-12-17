@@ -147,4 +147,6 @@ Follow-up (same day, after reviewing the user's Live Client field dump): fixed t
 
 Follow-up 2 (same day): live overlay (steps 1–3), item recommendations (step 4), spell-calculation resolution (233/239 augments fully resolved, was 158), ultimate charge data from champion bins (Teemo R 3/4/5 charges, 35/30/25 s recharge), HUD false-positive guard (>= 2 cards in the middle band), live status log, self-contained publish script. Evidence: `LolAi.Tests` → 53 passed, 0 failed; Probe/OcrProbe self-tests PASS; UI smoke PASS (Debug, Release and the published exe); stand-in game window check of the full overlay (cards + recommendation + items) at 3440x1440.
 
-Outstanding blockers: real screenshot OCR validation (user images), real OpenAI run and usage (user key), redistribution terms review, Riot-root TLS, overlay window tracking, GitHub CI run for this branch, P1/P2 items.
+Real OpenAI verification (2026-12-16, user's key, synthetic scenarios): `gpt-5.4-mini` available; `reasoning=low` with 300 tokens → incomplete (300/300 reasoning); `none` with 300 → incomplete; `none` with 800 → completed: 终极变革 > 笼中困兽 > 天界之身, 678 input / 384 output tokens. Items (`AiProbe --items`) → completed: 3 valid candidates, 1087 input / 122 output tokens. Defaults changed to reasoning `none`, 800 (augments) / 600 (items) output tokens.
+
+Outstanding blockers: real screenshot OCR validation (user images), redistribution terms review, Riot-root TLS, overlay window tracking, GitHub CI run for this branch, P1/P2 items.

@@ -43,7 +43,7 @@ public sealed record OpenAiOptions(string ApiKey, string Model, string? Reasonin
         var model = Environment.GetEnvironmentVariable("LOLAI_OPENAI_MODEL");
         var effort = Environment.GetEnvironmentVariable("LOLAI_OPENAI_REASONING");
         return new(key.Trim(), string.IsNullOrWhiteSpace(model) ? DefaultModel : model.Trim(),
-            effort is null ? "low" : effort.Trim() is "" or "none-sent" ? null : effort.Trim(), TimeSpan.FromSeconds(30));
+            effort is null ? "none" : effort.Trim() is "" or "none-sent" ? null : effort.Trim(), TimeSpan.FromSeconds(30));
     }
 }
 
