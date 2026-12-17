@@ -1,20 +1,68 @@
 # LOL-AI (Mayhem AI)
 
-Local-first Windows companion for League of Legends ARAM Mayhem. NA game data, Simplified Chinese display, compact top-right text and icon overlay.
+Local-first Windows companion for League of Legends ARAM Mayhem (NA, Simplified Chinese client text). **Current scope: offline screenshot-to-analysis only.** It does not connect to, read or control a running game.
 
-## V1
-- Recognize augment cards and compare their effects and synergies.
-- Equipment references with localized names and icons; offline build-order analysis.
-- Enemy champion portraits and threat references; offline target-priority analysis.
-- Automatic match detection and temporary session context.
-- No chat, voice, reports, accounts, persistent player history or backend service.
+## Quick start (Windows 11, .NET 10 SDK)
 
-## Implementation
-C# / .NET WPF, Riot Live Client Data API, Windows Graphics Capture, Chinese OCR, patch-specific Data Dragon and CommunityDragon assets, and interchangeable AI provider.
+```powershell
+dotnet run --project src/LolAi.Windows
+```
 
-First milestone: read-only overlay, API polling and synthetic demo. Capture layout remains configurable pending in-game video settings.
+This opens the offline analysis window:
+
+1. **截图识别**: open a saved PNG/JPEG of the augment selection screen. Windows OCR (Simplified Chinese) finds the card titles at any resolution or layout (1–3 cards) and matches them strictly against the patch catalog. Unknown or ambiguous cards must be corrected manually. You can also drag a box around a title to re-read it.
+2. **本局记录与上下文**: choose a champion and confirm the current round's options. Enter earlier choices manually, then record the choice you actually made. Optionally add allies, enemies, raw item IDs and short notes. History completeness is tracked and reported.
+3. **离线分析**: preview exactly what would be sent, then click 分析.
+   - 演示 uses a deterministic rule-based provider: free, offline, not AI.
+   - OpenAI requires `OPENAI_API_KEY` and an explicit consent checkbox.
+
+   Results show each option's catalog effect, strengths, trade-offs, synergies and uncertainty. They also show a comparative order only when the evidence supports one, plus token usage. Re-analysing identical input is served from cache, with no new request.
+
+Click **演示数据** for a synthetic scenario that needs no screenshot or API key. The first start downloads the 16.24 catalog (~50 MB, cached in `%LOCALAPPDATA%\LolAi`). With no network and no cache, a 12-entry excerpt is used and clearly labeled.
+
+Other entry points:
+
+```powershell
+dotnet run --project src/LolAi.Windows -- --overlay                                  # separate static demo overlay (Alt+Shift+F10 closes)
+dotnet run --project src/LolAi.OcrProbe -- "C:\path\shot.png" [--dump]              # CLI recognition report, cold/warm timing, raw OCR dump
+dotnet run --project src/LolAi.Probe -- --catalog                                   # build/inspect the patch catalog
+dotnet run --project src/LolAi.AiProbe                                              # one billable synthetic OpenAI request (needs key)
+```
+
+## Tests
+
+```powershell
+dotnet run --project src/LolAi.Tests              # 41 unit/integration/synthetic-OCR tests; fake providers, no network
+dotnet run --project src/LolAi.Probe -- --self-test
+dotnet run --project src/LolAi.OcrProbe -- --self-test
+dotnet build src/LolAi.Windows -c Release; src\LolAi.Windows\bin\Release\net10.0-windows10.0.19041.0\LolAi.Windows.exe --smoke-test smoke.png
+```
+
+OCR tests are reported as SKIP when the Simplified Chinese OCR capability is not installed.
+
+## Feature status
+
+| Area | Status |
+| --- | --- |
+| Patch-pinned Mayhem catalog (zh_MY + zh_CN/en_US aliases, mode-specific values, icons, cache, offline fallback) | Implemented, tested; see [docs/CATALOG.md](docs/CATALOG.md) |
+| Screenshot recognition (Windows OCR, layout detection, contrast/icon-suppression passes, manual region, icon corroboration) | Implemented. Tested on **synthetic** renders only: 27/27 titles, warm median ~0.2 s. **Real screenshot accuracy not yet verified.** |
+| Session memory (confirmed choices, rerolls/revisions, manual entry/correction, completeness) | Implemented, tested; in memory only |
+| AI analysis (OpenAI Responses, strict schema, store=false, validation, cache, coalescing, budget, usage) | Implemented, tested with mocks. **Real API call not yet run by the user.** |
+| Integrated WPF app | Implemented; UI smoke test drives demo → analysis → cache → record |
+| Static overlay | Demo only (unchanged); no window tracking yet |
+| Live game features | Disabled by policy (see below) |
+
+## Known blockers
+
+- Real-world OCR accuracy needs your own screenshots. Run `LolAi.OcrProbe` on the original 716x855 cropped fixture and on full-resolution selection screens (not committed).
+- Real OpenAI usage and cost must be measured with your own key (`docs/AI_SETUP.md`). The default model `gpt-5.4-mini` and the `reasoning.effort=low` parameter are unverified against your account.
+- Catalog/icon redistribution terms are not legally reviewed (`docs/CATALOG.md`).
+- Riot-root TLS trust for the local Live Client API is not implemented. The offline app does not use that API.
 
 ## Policy and privacy
-No game memory reads, injection, automated input, hidden information or augment win rates. Live personalized decision instructions remain disabled pending Riot policy confirmation. See [Riot developer policy](https://developer.riotgames.com/docs/lol).
 
-Never commit API keys, raw screenshots, player identifiers or machine-specific configuration.
+No game memory reads, injection, hooks, automated input, hidden information, anti-cheat interaction or augment win-rate claims. Live personalized pick, reroll, build or targeting advice remains **disabled** pending confirmation against the current [Riot developer policies](https://developer.riotgames.com/docs/lol). Offline mode must not be used to obtain advice during active play.
+
+Screenshots are processed locally and never uploaded. AI input contains only catalog effects, champion and item facts, confirmed choices and your notes: no account names, Riot IDs or images. Sessions are in memory only. Never commit API keys, raw screenshots, player identifiers or machine-specific configuration.
+
+More: [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md) · [docs/OCR_SETUP.md](docs/OCR_SETUP.md) · [docs/AI_SETUP.md](docs/AI_SETUP.md) · [docs/AUGMENT_SESSION.md](docs/AUGMENT_SESSION.md) · [TODO.md](TODO.md)

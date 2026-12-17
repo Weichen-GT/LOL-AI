@@ -1,36 +1,48 @@
 # Development
 
 ## Run on Windows 11
-Install the .NET 10 SDK from https://dotnet.microsoft.com/download/dotnet/10.0.
-From a PowerShell terminal in the repository root:
+Install the .NET 10 SDK from https://dotnet.microsoft.com/download/dotnet/10.0. Then, from a PowerShell terminal in the repository root:
 
 ```powershell
-dotnet build src/LolAi.Windows/LolAi.Windows.csproj
-dotnet run --project src/LolAi.Probe -- --self-test
-dotnet run --project src/LolAi.Windows
+dotnet run --project src/LolAi.Windows          # offline analysis app (primary)
+dotnet run --project src/LolAi.Tests            # test suite
 ```
 
-The overlay is an offline demo, not connected to a match. It is click-through and uses the primary work area. Close using Alt+Shift+F10 or the taskbar. NA patch assets are fetched from Riot Data Dragon and cached in LocalAppData/LolAi/assets. If fetching fails, text stays available.
+## Projects
 
-## Local API diagnostic
+| Project | Target | Purpose |
+| --- | --- | --- |
+| `LolAi.Core` | net10.0 | Catalog builder/store, safe downloader, Data Dragon names, session, analysis context, AI providers/analyzer, pixel utilities, Live Client parser |
+| `LolAi.Recognition` | net10.0-windows10.0.19041.0 | Windows OCR screenshot recognizer, fixture loader, image decoding |
+| `LolAi.Windows` | WPF | Offline analysis window (default), `--overlay` static demo, `--smoke-test` |
+| `LolAi.Tests` | WPF console | Dependency-free test harness, including synthetic screenshot rendering |
+| `LolAi.Probe` | net10.0 | Live Client parser self-test, `--catalog`, Practice Tool diagnostic |
+| `LolAi.OcrProbe` / `LolAi.AiProbe` | CLI | Recognition report on a local image / one synthetic OpenAI request |
+
+## Troubleshooting
+
+- **"OCR 不可用" / OCR tests SKIP**: install the Simplified Chinese OCR capability (docs/OCR_SETUP.md).
+- **"无法获取完整海克斯资料"**: no network on the first run, or a CommunityDragon outage. The app falls back to the 12-entry excerpt. Retry when online; the catalog is then cached per patch under `%LOCALAPPDATA%\LolAi\catalog`. Delete that folder to force a rebuild.
+- **"版本未确认"**: the NA patch could not be fetched, so the newest cached patch is used. Check the result against your client.
+- **Champion list empty**: Data Dragon is unreachable. Type the English key (e.g. `Ashe`) instead.
+- **OpenAI errors**: see docs/AI_SETUP.md. 401 means the key, 403/404 the model or project, and 429 quota or rate limits. An incomplete response means the output token limit.
+- **Missing SDK**: `dotnet --version` must report 10.x.
+
+## Local API diagnostic (separate; not used by the offline app)
 In Practice Tool only, run:
 ```powershell
 dotnet run --project src/LolAi.Probe
 ```
-The probe makes a single local HTTPS request to port 2999; it prints only match mode, time, gold, champions, team and item IDs, not account identifiers. No API key is required. TLS validation is enabled by default. If the local game uses an untrusted certificate, configure a separately verified SHA-256 leaf certificate fingerprint in the local environment variable LOLAI_RIOT_CERT_SHA256; do not disable verification globally or commit certificates. The optional pin is restricted to the fixed loopback endpoint. The correct certificate trust setup still needs testing on Windows.
+This makes a single local HTTPS request to port 2999. It prints only the mode, time, gold, champions, team and item IDs. TLS validation is on by default. The optional SHA-256 leaf pin (`LOLAI_RIOT_CERT_SHA256`) applies only to the fixed loopback endpoint. `--local-diagnostic` is an explicit one-shot bypass for that endpoint only (docs/RIOT_TLS.md). Riot-root-based trust is not yet implemented.
 
 ## Next milestones
-1. Verify compilation, overlay positioning, close shortcut and Practice Tool probe on Windows.
-2. Implement window-specific Windows Graphics Capture with an adjustable region. Use relative game-client bounds and DPI, never monitor-wide assumptions. Actual game resolution and window mode remain unconfirmed.
-3. Collect synthetic or recorded Chinese augment selection fixtures; implement OCR, ID mapping, confidence thresholds, reroll deduplication and selection confirmation.
-4. Ingest patch-specific bilingual augment data from CommunityDragon; validate against actual NA Chinese client screenshots. Data Dragon is used for champion and item icons now, not augment data. A realm patch may differ from an active match; reject mismatched versions.
-5. Add event-driven, structured analysis for offline scenarios; separate static reference features from live personalized decisions and obtain Riot policy clarification before enabling the latter. No chat, voice, post-match reports or game input automation.
+1. Verify OCR on real full-resolution selection screenshots and the original 716x855 fixture; add calibrated fixtures for any failures.
+2. Run one real OpenAI request and record usage and cost.
+3. Static reference overlay: track the game window bounds/DPI, hide when not applicable. Only after the policy review.
+4. P1: self-contained win-x64 publish and release instructions.
 
 ## References
 - Riot Game Client API: https://developer.riotgames.com/docs/lol#game-client-api_live-client-data-api
 - Data Dragon: https://developer.riotgames.com/docs/lol#data-dragon
-- CommunityDragon: https://communitydragon.org/
-- Counterbuild and Mayhem Advisor: architectural references only; review their source and licenses before any reuse. No third-party project source was copied in this milestone.
-
-## Testing status
-Initial source only. Windows execution and compile verification have not yet been performed. This is not a completed ARAM Mayhem advisor.
+- CommunityDragon: https://communitydragon.org/ (catalog sources: docs/CATALOG.md)
+- No third-party project source was copied.

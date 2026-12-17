@@ -1,0 +1,279 @@
+using System.IO;
+using System.Net.Http;
+using System.Net;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using LolAi.Core;
+
+namespace LolAi.Tests;
+
+internal static class AnalysisTests
+{
+    static readonly ChampionPreference[] Prefs = Preferences.Load("config/champion-preferences.json");
+
+    public static AnalysisContext Context(AugmentCatalog c, string champion = "Ashe", string[]? options = null,
+        string[]? prior = null, bool fromStart = true, string? notes = null)
+    {
+        var s = new AugmentSession(c.Version, champion, fromStart);
+        var round = 1;
+        foreach (var id in prior ?? [])
+        {
+            var rev = s.ObserveOptions(round, [id]);
+            T.Check(s.TryConfirm(round, rev, id), "prior confirm");
+            round++;
+        }
+        s.ObserveOptions(round, options ?? ["ARAM_UltimateRevolution", "ARAM_StuckInHereWithMe", "ARAM_CelestialBody"]);
+        var ult = champion == "Teemo" ? new UltimateInfo("毒性陷阱", "0.25", 3, "synthetic test description") : new UltimateInfo("R", "100/80/60", null, "synthetic");
+        return AnalysisContext.Build(c, s.Snapshot(), new(champion, champion, ult), 9, ["Sivir"], ["Brand", "Jax"],
+            [new(3071, "黑色切割者", true), new(220013, null, false)], Prefs.FirstOrDefault(p => p.ChampionKey == champion), notes);
+    }
+
+    public static async Task Run()
+    {
+        var c = CatalogTests.Excerpt();
+
+        await T.Case("session: manual prior choices, correction and completeness", () =>
+        {
+            var s = new AugmentSession(c.Version, "Sivir", false);
+            var rev = s.ObserveOptions(3, ["ARAM_ItsCritical", "ARAM_WithHaste"]);
+            T.Check(!s.Snapshot().HistoryComplete, "late start incomplete");
+            T.Check(s.ConfirmManual(1, "ARAM_escAPADe") && !s.Snapshot().HistoryComplete, "one of two prior rounds");
+            T.Check(!s.ConfirmManual(3, "ARAM_CelestialBody"), "open round cannot be manually filled");
+            T.Check(!s.ConfirmManual(2, "ARAM_escAPADe"), "same augment twice rejected");
+            T.Check(s.ConfirmManual(2, "ARAM_ThreadtheNeedle") && s.Snapshot().HistoryComplete, "all prior rounds entered");
+            T.Check(!s.TryConfirm(3, rev, "ARAM_ItsCritical"), "manual entries changed revision; stale confirmation rejected");
+            T.Check(s.RemoveConfirmed(2) && !s.Snapshot().HistoryComplete, "correction makes history incomplete");
+            var fresh = new AugmentSession(c.Version, "Sivir", false);
+            T.Check(!fresh.Snapshot().HistoryComplete, "fresh late session is not complete");
+        });
+
+        await T.Case("context: de-identified, canonical hash ignores revision and order", () =>
+        {
+            var a = Context(c);
+            var json = a.ToPromptJson();
+            T.Check(!json.Contains('#') && !json.Contains("riotId"), "no account identifiers");
+            T.Check(json.Contains("220013:未验证") && json.Contains("3071:黑色切割者"), "raw item IDs preserved, unverified marked");
+            var reordered = a with { Revision = 99, Enemies = ["Jax", "Brand"] };
+            T.Equal(a.Hash("m", "p"), reordered.Hash("m", "p"), "revision/order independent");
+            T.Check(a.Hash("m", "p") != a.Hash("m2", "p") && a.Hash("m", "p") != a.Hash("m", "p2"), "model and prompt version in hash");
+            var withPrior = Context(c, prior: ["ARAM_escAPADe"]);
+            T.Check(withPrior.Hash("m", "p") != a.Hash("m", "p") && withPrior.Confirmed.Single().Round == 1, "confirmed choice changes context");
+            var longNotes = Context(c, notes: new string('x', 500));
+            T.Equal(AnalysisContext.MaxNotesLength, longNotes.Notes!.Length, "notes bounded");
+            T.Check(json.Length < 1600, $"compact prompt input ({json.Length} chars)");
+        });
+
+        await T.Case("context: unknown option ID rejected; no open round rejected", () =>
+        {
+            var s = new AugmentSession(c.Version, "Ashe", true);
+            s.ObserveOptions(1, ["NOT_A_REAL_ID"]);
+            T.Throws<InvalidOperationException>(() => AnalysisContext.Build(c, s.Snapshot(), new("Ashe", null, null), null, [], [], [], null, null), "unknown");
+            var empty = new AugmentSession(c.Version, "Ashe", true);
+            T.Throws<InvalidOperationException>(() => AnalysisContext.Build(c, empty.Snapshot(), new("Ashe", null, null), null, [], [], [], null, null), "no options");
+        });
+
+        await T.Case("preferences: five champions, ultimate guidance, live disabled", () =>
+        {
+            T.Check(Prefs.Select(p => (p.ChampionKey, p.ChampionId)).SequenceEqual([("Ashe", 22), ("Teemo", 17), ("Caitlyn", 51), ("Jinx", 222), ("Karthus", 30)]), "ids");
+            T.Check(Preferences.Guidance(Prefs[1]).Contains("充能恢复与冷却"), "Teemo charge vs cooldown");
+            T.Check(Preferences.Guidance(Prefs[0]).Contains("终极技能急速与普通技能急速") && Preferences.Guidance(Prefs[0]).Contains("不承诺零冷却"), "haste distinction");
+        });
+
+        await T.Case("analyzer: fake provider end-to-end, repeated analysis uses cache", async () =>
+        {
+            var fake = new FakeAiProvider();
+            var analyzer = new AugmentAnalyzer(fake, new());
+            var ctx = Context(c, prior: ["ARAM_escAPADe"], fromStart: true);
+            var first = await analyzer.AnalyzeAsync(ctx, default);
+            T.Equal(AnalysisStatus.Completed, first.Status, first.Message);
+            T.Check(first.Result!.Options.Select(o => o.Id).SequenceEqual(ctx.OptionIds), "keyed by offered IDs in order");
+            T.Check(first.Result.InsufficientData && first.Result.Ranking.Length == 0, "fake never ranks");
+            T.Check(first.Result.Options[0].Synergies.Contains("终极技能"), "ultimate preference noted");
+            var again = await analyzer.AnalyzeAsync(ctx with { Revision = ctx.Revision + 5 }, default);
+            T.Check(again.Status == AnalysisStatus.Cached && fake.Calls == 1 && analyzer.CallsThisSession == 1, "no second request");
+        });
+
+        await T.Case("analyzer: identical in-flight requests coalesce", async () =>
+        {
+            var gate = new TaskCompletionSource();
+            var slow = new SlowProvider(gate.Task);
+            var analyzer = new AugmentAnalyzer(slow, new());
+            var ctx = Context(c);
+            var a = analyzer.AnalyzeAsync(ctx, default);
+            var b = analyzer.AnalyzeAsync(ctx, default);
+            gate.SetResult();
+            var results = await Task.WhenAll(a, b);
+            T.Check(slow.Calls == 1 && results.All(r => r.Status == AnalysisStatus.Completed), "one call");
+        });
+
+        await T.Case("analyzer: per-session budget, reset on new session", async () =>
+        {
+            var analyzer = new AugmentAnalyzer(new FakeAiProvider(), new(MaxCallsPerSession: 1));
+            T.Equal(AnalysisStatus.Completed, (await analyzer.AnalyzeAsync(Context(c), default)).Status, "first");
+            var second = await analyzer.AnalyzeAsync(Context(c, "Jinx"), default);
+            T.Check(second.Status == AnalysisStatus.BudgetExhausted && !second.HasResult, "budget exhausted");
+            analyzer.ResetSession();
+            T.Equal(AnalysisStatus.Completed, (await analyzer.AnalyzeAsync(Context(c, "Jinx"), default)).Status, "after reset");
+        });
+
+        await T.Case("analyzer: rejects unknown, duplicate, missing IDs, bad ranking, malformed output", async () =>
+        {
+            var ctx = Context(c);
+            var ids = ctx.OptionIds;
+            string Result(IEnumerable<string> optionIds, string[] ranking, bool insufficient = false) => new JsonObject
+            {
+                ["options"] = new JsonArray([.. optionIds.Select(id => (JsonNode)new JsonObject
+                    { ["id"] = id, ["strengths"] = "a", ["tradeoffs"] = "b", ["synergies"] = "c", ["uncertainty"] = "d" })]),
+                ["ranking"] = new JsonArray([.. ranking.Select(r => (JsonNode)JsonValue.Create(r)!)]),
+                ["rankingBasis"] = "x", ["insufficientData"] = insufficient
+            }.ToJsonString();
+            bool Valid(string text) => AugmentAnalyzer.TryValidate(text, ctx, ctx.ToPromptJson(), out _, out _);
+            T.Check(Valid(Result(ids, [ids[2], ids[0], ids[1]])), "valid full ranking");
+            T.Check(Valid(Result(ids, [], true)), "valid insufficient");
+            T.Check(!Valid(Result([ids[0], ids[1], "ARAM_ItsCritical"], [])), "unoffered ID");
+            T.Check(!Valid(Result([ids[0], ids[0], ids[1]], [])), "duplicate ID");
+            T.Check(!Valid(Result([ids[0], ids[1]], [])), "missing option");
+            T.Check(!Valid(Result(ids, [ids[0]])), "partial ranking");
+            T.Check(!Valid(Result(ids, [ids[0], ids[0], ids[1]])), "duplicate ranking");
+            T.Check(!Valid(Result(ids, [ids[0], ids[1], ids[2]], true)), "insufficient with ranking");
+            T.Check(!Valid("{not json"), "malformed json");
+            T.Check(!Valid("""{"options":[]}"""), "missing fields");
+
+            var fake = new FakeAiProvider { Override = _ => "{oops" };
+            var outcome = await new AugmentAnalyzer(fake, new()).AnalyzeAsync(ctx, default);
+            T.Check(outcome.Status == AnalysisStatus.Invalid && !outcome.HasResult, "malformed provider result surfaced");
+        });
+
+        await T.Case("analyzer: numbers absent from verified input are flagged", () =>
+        {
+            var ctx = Context(c);
+            var text = new JsonObject
+            {
+                ["options"] = new JsonArray([.. ctx.OptionIds.Select((id, i) => (JsonNode)new JsonObject
+                    { ["id"] = id, ["strengths"] = i == 0 ? "冷却75秒刷新" : "提升 37% 伤害", ["tradeoffs"] = "", ["synergies"] = "", ["uncertainty"] = "" })]),
+                ["ranking"] = new JsonArray(), ["rankingBasis"] = "", ["insufficientData"] = true
+            }.ToJsonString();
+            T.Check(AugmentAnalyzer.TryValidate(text, ctx, ctx.ToPromptJson(), out var r, out _), "valid");
+            T.Check(r!.Warnings.Length == 2 && r.Warnings.All(w => w.Contains("37")), "75 is verified, 37 is flagged");
+        });
+
+        await T.Case("analyzer: stale result detectable after reroll", async () =>
+        {
+            var s = new AugmentSession(c.Version, "Ashe", true);
+            s.ObserveOptions(1, ["ARAM_UltimateRevolution", "ARAM_CelestialBody"]);
+            var ctx = AnalysisContext.Build(c, s.Snapshot(), new("Ashe", null, null), null, [], [], [], null, null);
+            var outcome = await new AugmentAnalyzer(new FakeAiProvider(), new()).AnalyzeAsync(ctx, default);
+            s.ObserveOptions(1, ["ARAM_UltimateRevolution", "ARAM_ItsCritical"]);
+            T.Check(outcome.Revision != s.Snapshot().Revision, "reroll invalidates result");
+        });
+
+        await T.Case("openai: request shape, store=false, strict schema, usage breakdown", async () =>
+        {
+            var http = new FakeHttp((_, _) => Task.FromResult(FakeHttp.Json(Completed(FakeText(Context(c))))));
+            var provider = new OpenAiResponsesProvider(new HttpClient(http), new("sk-test-not-real", "gpt-5.4-mini", "low", TimeSpan.FromSeconds(5)));
+            var analyzer = new AugmentAnalyzer(provider, new());
+            var outcome = await analyzer.AnalyzeAsync(Context(c), default);
+            T.Equal(AnalysisStatus.Completed, outcome.Status, outcome.Message);
+            T.Equal(new AiUsage(812, 512, 180, 64), outcome.Usage, "usage");
+            var (request, body) = http.Requests.Single();
+            T.Equal("https://api.openai.com/v1/responses", request.RequestUri!.ToString(), "endpoint");
+            T.Equal("Bearer", request.Headers.Authorization!.Scheme, "auth header");
+            using var doc = JsonDocument.Parse(body!);
+            var root = doc.RootElement;
+            T.Check(!root.GetProperty("store").GetBoolean() && root.GetProperty("max_output_tokens").GetInt32() == 300, "store=false, 300 tokens");
+            T.Check(root.GetProperty("text").GetProperty("format").GetProperty("strict").GetBoolean(), "strict schema");
+            T.Equal("low", root.GetProperty("reasoning").GetProperty("effort").GetString(), "reasoning effort");
+            T.Check(!body!.Contains("sk-test-not-real"), "key never in body");
+            var input = root.GetProperty("input").GetString()!;
+            T.Check(input.Length < 1600, $"compact input {input.Length} chars");
+        });
+
+        await T.Case("openai: 401, 403, 429, timeout, token limit, refusal, missing key", async () =>
+        {
+            async Task<AiErrorKind?> Kind(Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>> respond, string key = "k")
+            {
+                var p = new OpenAiResponsesProvider(new HttpClient(new FakeHttp(respond)), new(key, "m", null, TimeSpan.FromMilliseconds(200)));
+                var outcome = await new AugmentAnalyzer(p, new()).AnalyzeAsync(Context(c), default);
+                return outcome.Error;
+            }
+            Task<HttpResponseMessage> Status(HttpStatusCode code) => Task.FromResult(FakeHttp.Json("""{"error":{"message":"x"}}""", code));
+            T.Equal(AiErrorKind.Unauthorized, await Kind((_, _) => Status(HttpStatusCode.Unauthorized)), "401");
+            T.Equal(AiErrorKind.Forbidden, await Kind((_, _) => Status(HttpStatusCode.NotFound)), "404 model");
+            T.Equal(AiErrorKind.RateLimited, await Kind((_, _) => Status(HttpStatusCode.TooManyRequests)), "429");
+            T.Equal(AiErrorKind.Timeout, await Kind(async (_, ct) => { await Task.Delay(5000, ct); return FakeHttp.Json("{}"); }), "timeout");
+            T.Equal(AiErrorKind.TokenLimit, await Kind((_, _) => Task.FromResult(FakeHttp.Json(
+                """{"status":"incomplete","incomplete_details":{"reason":"max_output_tokens"},"usage":{"input_tokens":700,"output_tokens":300,"output_tokens_details":{"reasoning_tokens":300}}}"""))), "token budget");
+            T.Equal(AiErrorKind.Refusal, await Kind((_, _) => Task.FromResult(FakeHttp.Json(
+                """{"status":"completed","output":[{"type":"message","content":[{"type":"refusal","refusal":"no"}]}]}"""))), "refusal");
+            T.Equal(AiErrorKind.Malformed, await Kind((_, _) => Task.FromResult(FakeHttp.Json("not json"))), "malformed body");
+            T.Equal(AiErrorKind.MissingKey, await Kind((_, _) => throw new Exception("must not send"), key: ""), "missing key");
+        });
+
+        await T.Case("openai: failed calls still count usage; no automatic retry", async () =>
+        {
+            var http = new FakeHttp((_, _) => Task.FromResult(FakeHttp.Json("""{"error":{}}""", HttpStatusCode.TooManyRequests)));
+            var analyzer = new AugmentAnalyzer(new OpenAiResponsesProvider(new HttpClient(http), new("k", "m", null, TimeSpan.FromSeconds(5))), new());
+            await analyzer.AnalyzeAsync(Context(c), default);
+            T.Check(http.Requests.Count == 1 && analyzer.CallsThisSession == 1, "exactly one request");
+        });
+
+        await T.Case("pricing: only configured prices produce estimates", () =>
+        {
+            var p = new AiPricing(1m, 0.1m, 4m);
+            T.Equal(0.000812m - 0.000512m + 0.0000512m + 0.00072m, p.Estimate(new(812, 512, 180, 64)), "estimate");
+        });
+    }
+
+    // Offline review scenarios: Sivir plus each preferred ultimate champion, using verified
+    // excerpt effects and the deterministic fake provider. Output is printed for manual review.
+    public static async Task Scenarios()
+    {
+        var c = CatalogTests.Excerpt();
+        await T.Case("scenarios: Sivir + preferred ultimate champions (fake provider, printed for review)", async () =>
+        {
+            var analyzer = new AugmentAnalyzer(new FakeAiProvider(), new(MaxCallsPerSession: 20));
+            foreach (var champ in new[] { "Sivir", "Ashe", "Teemo", "Caitlyn", "Jinx", "Karthus" })
+            {
+                var ctx = Context(c, champ, prior: ["ARAM_escAPADe"], options: ["ARAM_UltimateRevolution", "ARAM_SkilledSniper", "ARAM_StuckInHereWithMe"]);
+                var outcome = await analyzer.AnalyzeAsync(ctx, default);
+                T.Equal(AnalysisStatus.Completed, outcome.Status, champ);
+                var expectsUlt = champ != "Sivir";
+                T.Check(outcome.Result!.Options[0].Synergies.Contains("终极技能") == expectsUlt, $"{champ} preference handling");
+                Console.WriteLine($"      {champ}: input≈{ctx.ToPromptJson().Length} chars | " +
+                    string.Join(" | ", outcome.Result.Options.Select(o => $"{c.DisplayName(o.Id)}: {o.Synergies}")));
+            }
+        });
+    }
+
+    sealed class SlowProvider(Task gate) : IAiProvider
+    {
+        public int Calls;
+        public string Name => "slow";
+        public string Model => "slow";
+        public bool IsBillable => false;
+        public async Task<AiResponse> CompleteAsync(AiRequest request, CancellationToken ct)
+        {
+            Interlocked.Increment(ref Calls);
+            await gate;
+            return await new FakeAiProvider().CompleteAsync(request, ct);
+        }
+    }
+
+    static string FakeText(AnalysisContext ctx) =>
+        new FakeAiProvider().CompleteAsync(new("", ctx.ToPromptJson(), "s", new(), 300), default).Result.Text;
+
+    static string Completed(string text) => new JsonObject
+    {
+        ["status"] = "completed",
+        ["output"] = new JsonArray(new JsonObject
+        {
+            ["type"] = "message",
+            ["content"] = new JsonArray(new JsonObject { ["type"] = "output_text", ["text"] = text })
+        }),
+        ["usage"] = new JsonObject
+        {
+            ["input_tokens"] = 812, ["input_tokens_details"] = new JsonObject { ["cached_tokens"] = 512 },
+            ["output_tokens"] = 180, ["output_tokens_details"] = new JsonObject { ["reasoning_tokens"] = 64 }
+        }
+    }.ToJsonString();
+}

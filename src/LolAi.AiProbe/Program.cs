@@ -1,68 +1,35 @@
-using System.Net.Http.Headers;
-using System.Net.Http.Json;
 using System.Text;
-using System.Text.Json;
+using LolAi.Core;
 
+// One explicit, billable OpenAI request with a SYNTHETIC offline scenario, using the same
+// provider, prompt, schema and validation as the app. No game data, screenshots or retries.
 Console.OutputEncoding = Encoding.UTF8;
-var key = Environment.GetEnvironmentVariable("OPENAI_API_KEY");
-if (string.IsNullOrWhiteSpace(key))
+var options = OpenAiOptions.FromEnvironment();
+if (options is null)
 {
-    Console.Error.WriteLine("Missing OPENAI_API_KEY. Set it locally in PowerShell.");
+    Console.Error.WriteLine("Missing OPENAI_API_KEY. Set it locally in PowerShell (see docs/AI_SETUP.md).");
     return 1;
 }
 
-var model = Environment.GetEnvironmentVariable("LOLAI_OPENAI_MODEL");
-if (string.IsNullOrWhiteSpace(model)) model = "gpt-5.4-mini";
-using var client = new HttpClient(new HttpClientHandler { AllowAutoRedirect = false })
-{
-    Timeout = TimeSpan.FromSeconds(45)
-};
-using var request = new HttpRequestMessage(HttpMethod.Post, "https://api.openai.com/v1/responses");
-request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", key.Trim());
-request.Content = JsonContent.Create(new
-{
-    model,
-    store = false,
-    max_output_tokens = 300,
-    instructions = "You are testing a local League companion using synthetic data only. Answer in Simplified Chinese. Use only the provided mechanics; do not invent current patch facts.",
-    input = "模拟场景，非真实对局：艾希偏好频繁释放大招。选项 A 增加大招急速，选项 B 增加移动速度，选项 C 增加生命值。请用三句短中文说明三个选项的取舍，并声明实际效果必须核实版本。"
-});
-try
-{
-    using var response = await client.SendAsync(request);
-    if (!response.IsSuccessStatusCode)
-    {
-        Console.Error.WriteLine($"OpenAI HTTP {(int)response.StatusCode}. Check API key, billing, model access or rate limits.");
-        if (response.Headers.TryGetValues("x-request-id", out var ids))
-            Console.Error.WriteLine($"Request ID: {string.Join(", ", ids)}");
-        return 1;
-    }
-    using var json = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
-    var root = json.RootElement;
-    if (root.TryGetProperty("status", out var status) && status.GetString() != "completed")
-    {
-        Console.Error.WriteLine($"Response not completed: {status.GetString()}");
-        return 1;
-    }
-    var lines = new List<string>();
-    if (root.TryGetProperty("output", out var output))
-        foreach (var item in output.EnumerateArray())
-            if (item.TryGetProperty("content", out var content) && content.ValueKind == JsonValueKind.Array)
-                foreach (var part in content.EnumerateArray())
-                    if (part.TryGetProperty("type", out var type) && type.GetString() == "output_text"
-                        && part.TryGetProperty("text", out var text) && text.ValueKind == JsonValueKind.String)
-                        lines.Add(text.GetString()!);
-    if (lines.Count == 0)
-    {
-        Console.Error.WriteLine("API returned no displayable text.");
-        return 1;
-    }
-    Console.WriteLine($"API OK | {model} | synthetic offline test");
-    Console.WriteLine(string.Join(Environment.NewLine, lines));
-    return 0;
-}
-catch (Exception e) when (e is HttpRequestException or TaskCanceledException or JsonException)
-{
-    Console.Error.WriteLine($"API test failed ({e.GetType().Name}). Check connectivity and retry manually.");
-    return 1;
-}
+var catalog = AugmentCatalog.Parse(File.ReadAllText("config/catalog-excerpts/kiwi-16.24-zh_my-excerpt.json"));
+var session = new AugmentSession(catalog.Version, "Ashe", true);
+session.ConfirmManual(1, "ARAM_escAPADe");
+session.ObserveOptions(2, ["ARAM_UltimateRevolution", "ARAM_StuckInHereWithMe", "ARAM_CelestialBody"]);
+var preference = Preferences.Load("config/champion-preferences.json").First(p => p.ChampionKey == "Ashe");
+var context = AnalysisContext.Build(catalog, session.Snapshot(), new("Ashe", "艾希", null), 7, [], [], [], preference,
+    "合成测试场景，非真实对局");
+
+using var http = OpenAiResponsesProvider.CreateClient();
+var analyzer = new AugmentAnalyzer(new OpenAiResponsesProvider(http, options), AnalyzerOptions.FromEnvironment());
+Console.WriteLine($"Model {options.Model} | reasoning {options.ReasoningEffort ?? "(not sent)"} | input {context.ToPromptJson().Length} chars | synthetic offline test");
+var outcome = await analyzer.AnalyzeAsync(context, CancellationToken.None);
+var u = outcome.Usage;
+Console.WriteLine($"{outcome.Status}: {outcome.Message}");
+Console.WriteLine($"Usage: input {u.InputTokens} (cached {u.CachedInputTokens}), output {u.OutputTokens} (reasoning {u.ReasoningTokens})");
+if (AiPricing.FromEnvironment() is { } pricing) Console.WriteLine($"Estimated cost (configured prices): ${pricing.Estimate(u):0.00000}");
+if (outcome.Result is not { } r) return 1;
+foreach (var o in r.Options)
+    Console.WriteLine($"- {catalog.DisplayName(o.Id)}: 优势 {o.Strengths} | 取舍 {o.Tradeoffs} | 协同 {o.Synergies} | 不确定 {o.Uncertainty}");
+Console.WriteLine(r.Ranking.Length > 0 ? "Ranking: " + string.Join(" > ", r.Ranking.Select(catalog.DisplayName)) + " | " + r.RankingBasis : "No ranking (insufficient data).");
+foreach (var w in r.Warnings) Console.WriteLine("WARN: " + w);
+return 0;

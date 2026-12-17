@@ -1,0 +1,112 @@
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+using System.Text.Json.Serialization;
+
+namespace LolAi.Core;
+
+public sealed record ChampionPreference(int ChampionId, string ChampionKey, string DisplayName, string PreferredPlaystyle, string Goal);
+
+public static class Preferences
+{
+    public static ChampionPreference[] Load(string path)
+    {
+        using var doc = JsonDocument.Parse(File.ReadAllText(path));
+        if (doc.RootElement.GetProperty("schemaVersion").GetInt32() != 1) throw new InvalidDataException("Unsupported preferences schema.");
+        if (doc.RootElement.TryGetProperty("constraints", out var c) && c.TryGetProperty("livePersonalizedRecommendationsEnabled", out var live) && live.GetBoolean())
+            throw new InvalidDataException("Live personalized recommendations must remain disabled.");
+        return doc.RootElement.GetProperty("preferences").Deserialize<ChampionPreference[]>(
+            new JsonSerializerOptions { PropertyNameCaseInsensitive = true }) ?? [];
+    }
+
+    // Guidance the analyzer must respect. Preferences are soft; mechanics distinctions are hard.
+    public static string Guidance(ChampionPreference p) => p.PreferredPlaystyle switch
+    {
+        "ultimate_charge_frequency" => "偏好更多大招充能/更快充能恢复（非硬性）；区分充能恢复与冷却、普通技能急速与终极技能急速；不承诺零冷却。",
+        "ultimate_frequency" => "偏好更频繁释放大招（非硬性）；区分终极技能急速与普通技能急速、重置与冷却缩减；不承诺零冷却。",
+        _ => "偏好仅作参考（非硬性）。"
+    };
+}
+
+public sealed record AugmentFact(string Id, string Name, string Rarity, string Effect, bool EffectComplete, int? Round = null);
+public sealed record ChampionFact(string Key, string? Name, UltimateInfo? Ultimate);
+
+// Immutable, de-identified offline analysis input. Contains no player names, Riot IDs or images.
+public sealed record AnalysisContext(
+    string CatalogVersion, string Mode, int Round, int Revision,
+    ChampionFact Champion, int? Level, string[] Allies, string[] Enemies, ItemRef[] Items,
+    AugmentFact[] Confirmed, bool HistoryComplete, AugmentFact[] Options,
+    string? PreferenceGuidance, string? Notes)
+{
+    public const int MaxNotesLength = 200;
+    static readonly JsonSerializerOptions Canonical = new()
+    {
+        PropertyNamingPolicy = JsonNamingPolicy.CamelCase, WriteIndented = false,
+        DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
+        Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping
+    };
+
+    public string[] OptionIds => [.. Options.Select(o => o.Id)];
+
+    // Revision is excluded: an identical reroll back to the same options reuses the cached result.
+    public string Hash(string model, string promptVersion)
+    {
+        var canonical = JsonSerializer.Serialize(this with
+        {
+            Revision = 0,
+            Allies = [.. Allies.Order(StringComparer.Ordinal)],
+            Enemies = [.. Enemies.Order(StringComparer.Ordinal)],
+            Items = [.. Items.OrderBy(i => i.Id)],
+            Confirmed = [.. Confirmed.OrderBy(c => c.Round)]
+        }, Canonical);
+        var bytes = SHA256.HashData(Encoding.UTF8.GetBytes($"{model}\n{promptVersion}\n{canonical}"));
+        return Convert.ToHexString(bytes);
+    }
+
+    // Compact model input: only facts needed for this decision review.
+    public string ToPromptJson() => JsonSerializer.Serialize(new
+    {
+        catalog = CatalogVersion,
+        mode = Mode,
+        round = Round,
+        champion = new { key = Champion.Key, name = Champion.Name,
+            ultimate = Champion.Ultimate is { } u ? new { name = u.Name, cooldown = u.Cooldown, maxCharges = u.MaxCharges } : null },
+        level = Level,
+        allies = Allies.Length == 0 ? null : Allies,
+        enemies = Enemies.Length == 0 ? null : Enemies,
+        items = Items.Length == 0 ? null : Items.Select(i => i.Verified ? $"{i.Id}:{i.Name}" : $"{i.Id}:未验证").ToArray(),
+        history = new
+        {
+            complete = HistoryComplete,
+            confirmed = Confirmed.Select(c => new { round = c.Round, id = c.Id, name = c.Name, effect = c.Effect, effectComplete = c.EffectComplete })
+        },
+        options = Options.Select(o => new { id = o.Id, name = o.Name, rarity = o.Rarity, effect = o.Effect, effectComplete = o.EffectComplete }),
+        preference = PreferenceGuidance,
+        notes = Notes
+    }, Canonical);
+
+    public static AnalysisContext Build(AugmentCatalog catalog, AugmentSnapshot snapshot, ChampionFact champion,
+        int? level, IEnumerable<string> allies, IEnumerable<string> enemies, IEnumerable<ItemRef> items,
+        ChampionPreference? preference, string? notes)
+    {
+        if (snapshot.CatalogVersion != catalog.Version) throw new InvalidOperationException("Session and catalog versions differ.");
+        if (snapshot.OpenRound is not int round || snapshot.Options.Length == 0)
+            throw new InvalidOperationException("No confirmed options to analyze for the current round.");
+        if (level is < 1 or > 30) throw new ArgumentOutOfRangeException(nameof(level));
+        notes = string.IsNullOrWhiteSpace(notes) ? null : notes.Trim();
+        if (notes?.Length > MaxNotesLength) notes = notes[..MaxNotesLength];
+        AugmentFact Fact(string id, int? r = null)
+        {
+            var a = catalog.Get(id) ?? throw new InvalidOperationException($"Unknown augment ID: {id}");
+            return new(a.Id, a.Name(catalog.Data.PrimaryLocale), a.Rarity.ToString(),
+                a.EffectKnown ? a.Description : "效果未知", a.EffectKnown && a.UnresolvedValues.Length == 0, r);
+        }
+        return new(catalog.Version, catalog.Data.Mode, round, snapshot.Revision, champion, level,
+            [.. allies.Where(s => !string.IsNullOrWhiteSpace(s)).Select(s => s.Trim()).Distinct()],
+            [.. enemies.Where(s => !string.IsNullOrWhiteSpace(s)).Select(s => s.Trim()).Distinct()],
+            [.. items.DistinctBy(i => i.Id)],
+            [.. snapshot.Confirmed.Select(c => Fact(c.Id, c.Round))], snapshot.HistoryComplete,
+            [.. snapshot.Options.Select(id => Fact(id))],
+            preference is null ? null : $"{preference.Goal}；{Preferences.Guidance(preference)}", notes);
+    }
+}
