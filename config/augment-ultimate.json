@@ -25,7 +25,7 @@
     { "id": "ARAM_Purist_Caster", "kind": "frequency", "note": "百分比冷却缩减，并把全部攻速转为技能急速，攻速高时收益大" },
     { "id": "ShrinkEngine", "kind": "frequency", "note": "击杀/助攻叠技能急速，死亡损失65%" },
     { "id": "ARAM_MysticPunch", "kind": "frequency", "note": "普攻命中使所有技能（含大招）冷却缩短1.25秒，攻速高时收益大" },
-    { "id": "ARAM_Archmage", "kind": "frequency", "note": "施放技能时随机返还另一个技能30%冷却，可能是大招（随机）" },
+    { "id": "ARAM_Archmage", "kind": "frequency", "note": "施放技能时，为随机另一个技能返还相当于所放技能基础冷却30%的时间（所放技能冷却越长返还越多），目标随机，可能是大招" },
     { "id": "ARAM_MadScientist", "kind": "frequency", "note": "每次复活随机变大或变小，变小时获得技能急速（随机）" },
 
     { "id": "Overloaded", "kind": "frequency_if_ultimate", "note": "使用其他技能会重置该技能冷却" },
