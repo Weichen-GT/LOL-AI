@@ -1,0 +1,106 @@
+# LOL-AI — implementation checklist and coding-agent handoff
+
+## Mission and scope
+
+Deliver an end-to-end Windows MVP for ARAM Mayhem augment recognition and offline personalized synergy analysis. The player is on NA with Chinese game text; display accurate Simplified Chinese names, icons and brief explanations. Augments are the priority; defer equipment recommendations and teamfight analysis. Reuse existing .NET 10 C#/WPF code. Do not restart from scratch or stop at separate probes.
+
+**Policy gate:** read the current Riot developer policies at https://developer.riotgames.com/docs/lol and applicable general policies before enabling any live feature. Live personalized pick/reroll, build and target recommendations remain disabled unless their compliance has been established; never bypass this gate. The initial MVP analyzes saved screenshots and manually supplied/recorded context outside active play. Live static reference/data display only if allowed. No game memory, injection, hooks into game internals, automated inputs, hidden information, anti-cheat bypass or augment win-rate claims. Do not use offline mode as a way to deliver advice during active play.
+
+## Starting point (verified at commit 59225531ee9c1855b137693df83dcb3ab9669f13)
+
+- [x] C# .NET 10 core, WPF demo overlay, GitHub Windows CI.
+- [x] Riot API parser and one-shot local diagnostic tested by user: mode KIWI, Map12, ten players, self identity, gold, time and item IDs.
+- [x] Raw champion keys observed (e.g. game_character_displayname_Akshan); localized names can differ from zh_CN, and PowerShell curl can misdecode UTF-8.
+- [x] User confirmed activePlayer.fullRunes empty; player runes null; no explicit augment fields in inspected schema. Do not assume all future schemas identical.
+- [x] Offline cropped two-card fixture geometry and Windows.Media.Ocr CLI; Windows CI passed compilation and geometry tests, not real OCR accuracy.
+- [x] In-memory AugmentSession with manually confirmed choices, revision tracking and incomplete history; synthetic tests passed.
+- [x] OpenAI Responses API synthetic connectivity probe; actual user API success not established.
+- [x] Preferences config for Ashe, Teemo, Caitlyn, Jinx, Karthus.
+- [ ] No integrated usable analysis app yet.
+
+Existing files: src/LolAi.Core/{GameSession,LiveClient,AugmentSession}.cs; src/LolAi.Windows/{Overlay,AssetCatalog,Program}.cs; src/LolAi.OcrProbe/Program.cs; src/LolAi.AiProbe/Program.cs; src/LolAi.Probe/; config/ocr-fixtures/; config/champion-preferences.json. See docs/ for earlier observations and setup. Latest verified CI: https://github.com/Weichen-GT/LOL-AI/actions/runs/49965314427 .
+
+## P0 — deliver one working vertical slice
+
+### 1. Patch-specific augment catalog
+- [ ] Investigate actual NA patch and CommunityDragon augment assets, source schemas, available locales, Mayhem applicability and reuse/redistribution terms. Do not assume Arena and Mayhem augment tables are identical. Record exact verified source URLs and patch mapping; use Data Dragon for champion/item assets.
+- [ ] Implement versioned catalog loader with stable augment ID, localized title(s), aliases, rarity, full verified effect, limitations, icon reference, source and patch. Preserve mode-specific overrides; unavailable effects must be marked unknown.
+- [ ] Support zh_CN and observed client locale variants; strict normalized matching first, ambiguous matches require confirmation. Do not invent IDs, descriptions, balance changes or translations. Keep synthetic data explicitly labeled.
+- [ ] Cache assets under LocalAppData/LolAi by patch/mode/locale with atomic writes, bounded downloads, validated HTTPS host/path, stale-version warning; no silent latest-version substitution. Test offline fallback and duplicate names.
+- [ ] Verify mode-specific item IDs independently (e.g. 220013 raw name key Item_2052_Name); name fallback is not proof of effect equivalence. Preserve raw IDs. Avoid guessing from garbled display names.
+
+### 2. Screenshot recognition — highest functional priority
+- [ ] Extract reusable OCR service from LolAi.OcrProbe; use Windows.Media.Ocr with Chinese OCR language check, UTF-8, crop, upscale, contrast preprocessing, cancellation and timing. Support PNG/JPEG and clear unsupported format errors.
+- [ ] Read saved screenshots using file picker. Implement card detection across differing layouts (1–3 visible options), relative title/icon/description regions, calibrated crop fallback and manual crop/entry fallback.
+- [ ] Start with existing cropped fixture at 716x855; verify actual image dimensions before using coordinates. Its second card is clipped; do not infer missing cards. Expected labels in fixture are manual transcriptions to validate against source, not catalog IDs. Original image is not in repository; user can supply locally.
+- [ ] Build icon comparison against verified catalog assets where available (e.g. normalized perceptual hash), use as corroboration, not sole proof. Report unknown/ambiguous instead of silently choosing a near match.
+- [ ] Build regression cases for Chinese spacing, duplicate/ambiguous titles, cropped images, alternate resolutions, rerolled cards, low contrast, false-positive non-card screenshots. Use synthetic or authorized de-identified static fixtures only.
+- [ ] Measure actual recognition accuracy and latency on Windows; aspirational target >=99% exact recognized names and <500ms per recognition after engine/asset warmup, not a claimed guarantee. Report sample size, failures and unknown rate. Require correct matches on supplied fixture before considering it validated.
+
+### 3. Shared session context
+- [ ] Connect recognized catalog IDs to AugmentSession for offline replay/manual entry. Explicitly confirm actual selected ID; never equate a visible card or disappearing card with selection. Reroll changes revision; reject stale selections/results.
+- [ ] Combine champion stable key, level, allies/enemies, raw item IDs, selected augments, visible options, round, history completeness, relevant stats, and preferences into one immutable analysis snapshot. Accept manually entered/recorded context; strip player IDs. Existing API parser may be extended for optional level/stats/items metadata with schema tests.
+- [ ] Support missing history and manual correction; never invent previous choices. Reset on new session. In-memory default, no persistent player history; optional local explicit replay export only with user approval, de-identified.
+- [ ] Preferences: Ashe 22, Teemo 17, Caitlyn 51, Jinx 222, Karthus 30 favor frequent ultimates when viable. Distinguish Teemo charge recovery vs cooldown, ordinary haste vs ultimate haste, resets vs cooldown reduction; no zero-cooldown promise. Preferences are not hard constraints.
+
+### 4. AI analysis service (offline only)
+- [ ] Extract reusable IAugmentAnalyzer/IAiProvider from AiProbe; use injectable HttpClient, configurable model (existing default gpt-5.4-mini; verify availability and supported parameters), OPENAI_API_KEY environment variable, Responses API, store=false, bounded timeout, cancellation; never log secrets or raw screenshots.
+- [ ] Build deterministic fake provider for CI and missing-key demo. Optional real provider explicitly selected by user; never require a paid API call to test build.
+- [ ] Input only verified relevant mechanics, champion info, confirmed prior augment effects, candidate effects, item IDs/relevant stats and preference. Mark unknowns and incomplete history; no entire databases, conversation history, account names or images.
+- [ ] Return validated structured results, keyed by actual offered IDs: brief Simplified Chinese strengths, tradeoffs, synergies/conflicts, uncertainty, and offline comparative ranking if evidence supports it. Reject unknown IDs, duplicates, stale revisions and fabricated mechanics. Show insufficient data rather than authoritative guesses. No invented scores/win rates; distinguish mechanics from predictions.
+- [ ] Include tests for conflicting effects, diminishing returns, build transitions, incomplete history, duplicate/reroll requests, malformed provider results, timeouts, missing key, HTTP 429/401 and token budget exhaustion.
+- [ ] Manual offline review scenarios for Sivir and each preferred ultimate champion; use verified mechanics or explicitly synthetic test cases.
+
+### 5. Token and cost control
+- [ ] Deduplicate identical context with canonical hash (catalog version, model, prompt/schema version, champion, preferences, confirmed choices, offered IDs, relevant stats/items and history completeness); bounded in-memory cache; no cross-patch reuse. Coalesce duplicate in-flight requests.
+- [ ] Only explicit offline analysis actions trigger calls. Cancel/discard obsolete results on new snapshot; no periodic AI polling.
+- [ ] Configurable max output tokens (initial 300), compact input goal ~800 tokens where sufficient, short Chinese output, low reasoning only if supported. Preserve critical mechanics rather than truncate blindly. Initial max 12 calls/session configurable; fail gracefully when budget exhausted.
+- [ ] Read actual response usage: input, cached input, output and reasoning breakdown when available; totals per session. Cost estimates only from verified configurable pricing, not hardcoded promises. No hidden calls or automatic paid retries. Prompt caching optional, not assumed savings.
+
+### 6. Integrated WPF app — deliver this before secondary features
+- [ ] Add normal interactive offline analysis window: open image, recognize cards, correct unknowns, enter champion and previous choices, review context, click Analyze, display results with verified icons, name and short reasons; visible offline status.
+- [ ] Allow demo with synthetic data + fake provider, then real offline screenshot/recorded context with explicit AI opt-in. Missing API key still permits OCR and reference display.
+- [ ] Keep existing top-right click-through overlay as separate demo/static reference mode, not the primary offline input UI. No live personalized results. For permitted static reference mode, use window bounds/DPI/monitor awareness, no focus stealing, hide when not applicable; Alt+Shift+F10 closes. No automated game input.
+- [ ] User setup: Windows 11 x64, i7-13700F, 32 GB RAM, RTX 4060 Ti 16 GB, 3440x1440 monitor, prior 2560x1080 borderless configuration; detect runtime geometry rather than hardcoding. Local OCR sufficient; no GPU requirement.
+- [ ] Add a reliable startup command, setup/readme and troubleshooting: .NET 10 SDK, Chinese OCR capability, missing assets, API errors. UI tasks must not block; cancellation/disposal; actionable status.
+- [ ] Default normal TLS or independently verified certificate pin. Investigate Riot published root/custom trust with tests; one-shot diagnostic bypass remains explicitly diagnostic only, fixed loopback endpoint, no proxy/redirect, no API key. Never disable global TLS or reuse handler for cloud.
+
+## P0 definition of done / acceptance
+
+- [ ] Clean clone builds on Windows .NET 10; all existing and new tests pass in Windows CI.
+- [ ] From one documented command, offline app opens and processes a saved screenshot or synthetic fixture; no manual chaining of CLI probes.
+- [ ] User can confirm/correct recognized cards and record a prior choice; later analysis includes that confirmed choice and reports incomplete history correctly.
+- [ ] Fake provider demonstrates end-to-end output; optional real API test by user, with measured usage. No AI request on repeated identical analysis.
+- [ ] Actual Windows screenshot OCR is verified by user or authorized test environment; report limitations if not available. Do not mark completed solely from compilation.
+- [ ] No secrets, account identifiers, raw private screenshots, or local absolute user paths committed; no real game interaction or unauthorized live personalized decision advice.
+- [ ] Update README with exact launch/test commands, screenshots only if authorized, feature status, known blockers and policy gate. Provide commit/PR links and test evidence.
+
+## P1 — after P0 works
+- [ ] Publish self-contained win-x64 app; test clean-machine startup, language capability dependency, checksum and release instructions. No installer that modifies trust settings.
+- [ ] Expand offline fixtures and catalog localization coverage; robust error reporting and performance metrics.
+- [ ] Optional permitted live static reference/window capture only following policy review and confirmation; Windows Graphics Capture, visible public data only, explicit enablement, no live decision outputs. Fullscreen behavior not guaranteed.
+
+## P2 — defer
+- [ ] Offline equipment build-order comparison and synergy, using patch-specific mode items.
+- [ ] Offline enemy threat/teamfight discussion with champion portraits.
+- [ ] Any live personalized picks/rerolls/targeting remains disabled unless explicitly determined compliant with Riot rules; document evidence and required approvals before reconsidering.
+- [ ] No voice, chat, post-game reports, accounts, persistent player history, mobile app or cloud backend.
+
+## Coding-agent workflow (Codex or Claude Code)
+1. Read this file, AGENTS.md/CLAUDE.md, README, existing code and CI. Verify current HEAD and working tree; do not overwrite user edits.
+2. Work through P0 in dependency order, using a thin integrated vertical slice early. Implement multiple related tasks in one session; do not stop at planning or isolated scaffolding.
+3. Run tests available in your environment; on non-Windows distinguish unexecuted Windows runtime tests from successful CI. Use mocks/synthetic data; do not ask for keys.
+4. Commit coherent changes if authorized; avoid force push, unrelated refactors, unreviewed dependencies and storing secrets. For concurrent agents use separate branches/worktrees; never both edit main simultaneously.
+5. Update this checklist only with actual evidence. Record tests, outstanding blockers, decisions and exact user launch instructions. Do not claim production readiness when acceptance criteria are unmet.
+6. If a source/license/policy or real Windows test is blocked, mark it explicitly and complete other independent tasks. Never fabricate data or bypass policy.
+
+## Commands (existing)
+```powershell
+dotnet build src/LolAi.Windows/LolAi.Windows.csproj -c Release
+dotnet run --project src/LolAi.Probe -- --self-test
+dotnet run --project src/LolAi.OcrProbe -- --self-test
+dotnet run --project src/LolAi.OcrProbe -- --languages
+dotnet run --project src/LolAi.AiProbe
+dotnet run --project src/LolAi.Windows
+```
+Last two currently run independent synthetic probes/demo; replace or augment documentation as the integrated app is implemented. API key configured locally; never request it in chat.
