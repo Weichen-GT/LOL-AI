@@ -1,0 +1,50 @@
+{
+  "schemaVersion": 1,
+  "mode": "ARAM_MAYHEM",
+  "scope": "offline_analysis",
+  "preferences": [
+    {
+      "championId": 22,
+      "championKey": "Ashe",
+      "displayName": "艾希",
+      "preferredPlaystyle": "ultimate_frequency",
+      "goal": "frequent long-range crowd control"
+    },
+    {
+      "championId": 17,
+      "championKey": "Teemo",
+      "displayName": "提莫",
+      "preferredPlaystyle": "ultimate_charge_frequency",
+      "goal": "frequent mushroom placement"
+    },
+    {
+      "championId": 51,
+      "championKey": "Caitlyn",
+      "displayName": "女警",
+      "preferredPlaystyle": "ultimate_frequency",
+      "goal": "frequent long-range physical damage"
+    },
+    {
+      "championId": 222,
+      "championKey": "Jinx",
+      "displayName": "金克斯",
+      "preferredPlaystyle": "ultimate_frequency",
+      "goal": "frequent long-range rocket damage"
+    },
+    {
+      "championId": 30,
+      "championKey": "Karthus",
+      "displayName": "死歌",
+      "preferredPlaystyle": "ultimate_frequency",
+      "goal": "frequent global magic damage"
+    }
+  ],
+  "constraints": {
+    "preference": "prefer when viable; do not force",
+    "verifyPatchAndMode": true,
+    "considerExistingAugmentsAndEquipment": true,
+    "distinguishChargeRecoveryFromCooldown": true,
+    "neverPromiseZeroCooldown": true,
+    "livePersonalizedRecommendationsEnabled": false
+  }
+}
