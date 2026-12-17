@@ -1,0 +1,12 @@
+**/bin/
+**/obj/
+.vs/
+*.user
+.env
+.env.*
+!.env.example
+cache/
+captures/
+*.local.json
+*.pfx
+*.pem
