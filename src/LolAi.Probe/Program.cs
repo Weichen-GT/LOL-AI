@@ -70,6 +70,13 @@ if (args.Length == 2 && args[0] == "--items")
     Console.WriteLine($"{realm} {champ.Key} ({string.Join("/", champ.Tags)}) preference={pref?.PreferredPlaystyle ?? "none"}");
     foreach (var (item, score, why) in scored.Take(8))
         Console.WriteLine($"  {score,5:0.0}  {item.Name} ({item.Id})  [{string.Join(",", why)}]{(item.Ultimate is null ? "" : "  ult: " + item.Ultimate)}");
+    if (Preferences.UltimatePriority(pref))
+    {
+        var fact = new ChampionFact(champ.Key, champ.Name, await dd.UltimateAsync(champ.Key, CancellationToken.None));
+        foreach (var plan in UltimatePlanner.Plan(dd.CompletedItems, champ.Tags, [], fact))
+            Console.WriteLine($"  plan [{plan.Route}]: {string.Join(" + ", plan.Items.Select(i => i.Name))} | AH {plan.AbilityHaste} UH {plan.UltimateHaste} | {plan.Projection}" +
+                (plan.Passives.Length == 0 ? "" : " | " + string.Join("；", plan.Passives)));
+    }
     return 0;
 }
 

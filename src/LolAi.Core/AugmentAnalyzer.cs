@@ -45,7 +45,7 @@ public sealed record AiPricing(decimal InputPerMillion, decimal CachedInputPerMi
 // identical in-flight requests, enforces a per-session call budget, validates structured output.
 public sealed partial class AugmentAnalyzer(IAiProvider provider, AnalyzerOptions options)
 {
-    public const string PromptVersion = "augment-live-v2";
+    public const string PromptVersion = "augment-live-v3";
     readonly object gate = new();
     readonly Dictionary<string, AnalysisResult> cache = new();
     readonly LinkedList<string> order = new();
@@ -66,9 +66,9 @@ public sealed partial class AugmentAnalyzer(IAiProvider provider, AnalyzerOption
         "你是《英雄联盟》海克斯大乱斗（ARAM Mayhem）的海克斯选择助手。只使用输入中提供的海克斯效果、英雄与装备信息；" +
         "不得编造数值、机制、版本改动、胜率或评分。effectComplete=false 或“?”表示数值未知，必须在 uncertainty 中说明。" +
         "stats 来自赛后保存的对局数据；ultimateCooldownEstimate 仅按通用技能急速估算，不含终极技能急速、重置与充能。" +
-        "history.complete=false 表示前序选择不完整，不要假设未知的选择。区分机制事实与推测。偏好只是参考，不是硬性条件。" +
+        "history.complete=false 表示前序选择不完整，不要假设未知的选择。区分机制事实与推测。preference 写明玩家偏好及其优先级，按其执行。" +
         "为每个 options 中的 id 输出一项（不可增删），用简体中文，每个字段不超过 60 字。" +
-        "结合英雄、等级与属性、双方阵容、已有海克斯和装备，给出 ranking（按 id 由优到劣，须包含全部选项），rankingBasis 用一句话说明首选理由；" +
+        "结合英雄（含大招机制）、等级与属性、阵容、已有海克斯和装备，逐一检查每个选项与该英雄技能和现有装备的具体配合（例如效果按某类伤害、普攻、技能或某种属性放大）；给出 ranking（按 id 由优到劣，须包含全部选项），rankingBasis 用一句话说明首选理由；" +
         "只有信息严重不足以比较时，ranking 才为空数组且 insufficientData=true。";
 
     public static JsonObject Schema()

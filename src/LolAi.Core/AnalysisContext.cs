@@ -18,10 +18,13 @@ public static class Preferences
     }
 
     // Guidance the analyzer must respect. Preferences are soft; mechanics distinctions are hard.
+    // Owner decision (2026-12-17): ultimate playstyles are a priority, not a soft hint, and ignore the enemy team.
+    public static bool UltimatePriority(ChampionPreference? p) => p?.PreferredPlaystyle.StartsWith("ultimate") == true;
+
     public static string Guidance(ChampionPreference p) => p.PreferredPlaystyle switch
     {
-        "ultimate_charge_frequency" => "偏好更多大招充能/更快充能恢复（非硬性）；区分充能恢复与冷却、普通技能急速与终极技能急速；不承诺零冷却。",
-        "ultimate_frequency" => "偏好更频繁释放大招（非硬性）；区分终极技能急速与普通技能急速、重置与冷却缩减；不承诺零冷却。",
+        "ultimate_charge_frequency" => "玩家决定：大招充能优先。能增加大招充能层数或加快充能恢复的选项排在前面（按提升幅度比较），其次是提升大招效果的选项，无关选项在后，阻止或削弱大招的排最后；不考虑敌方阵容。区分充能恢复与冷却、普通技能急速与终极技能急速；不承诺零冷却。",
+        "ultimate_frequency" => "玩家决定：大招频率优先。能提高大招频率的选项（终极技能急速、冷却返还/重置、技能急速）排在前面（按提升幅度比较），其次是提升大招效果的选项，无关选项在后，阻止或削弱大招的排最后；不考虑敌方阵容。区分终极技能急速与普通技能急速、重置与冷却缩减；不承诺零冷却。",
         _ => "偏好仅作参考（非硬性）。"
     };
 }
@@ -137,6 +140,7 @@ public sealed record AnalysisContext(
             return new(a.Id, a.Name(catalog.Data.PrimaryLocale), a.Rarity.ToString(),
                 a.EffectKnown ? a.Description : "效果未知", a.EffectKnown && a.UnresolvedValues.Length == 0, r);
         }
+        if (Preferences.UltimatePriority(preference)) enemies = [];   // owner decision: ignore the enemy team
         return new(catalog.Version, catalog.Data.Mode, round, snapshot.Revision, champion, level,
             [.. allies.Where(s => !string.IsNullOrWhiteSpace(s)).Select(s => s.Trim()).Distinct()],
             [.. enemies.Where(s => !string.IsNullOrWhiteSpace(s)).Select(s => s.Trim()).Distinct()],

@@ -13,7 +13,7 @@ public sealed record TeamMember(string Key, string[] Tags);
 public sealed record ItemContext(
     string Patch, ChampionFact Champion, string[] ChampionTags, int? Level, ChampionStats? Stats,
     TeamMember[] Allies, TeamMember[] Enemies, ItemRef[] Owned, AugmentFact[] Augments,
-    string? PreferenceGuidance, ItemInfo[] Candidates)
+    string? PreferenceGuidance, ItemInfo[] Candidates, UltimatePlan[]? Plans = null)
 {
     static readonly JsonSerializerOptions Canonical = new()
     {
@@ -33,7 +33,12 @@ public sealed record ItemContext(
         augments = Augments.Select(a => new { name = a.Name, effect = a.Effect }),
         preference = PreferenceGuidance,
         candidates = Candidates.Select(c => new { id = c.Id.ToString(), name = c.Name, gold = c.Gold, stats = c.Stats,
-            ultimate = c.Ultimate, note = c.PlainText.Length > 0 ? c.PlainText : null })
+            ultimate = c.Ultimate, note = c.PlainText.Length > 0 ? c.PlainText : null }),
+        ultimatePlans = Plans is { Length: > 0 } plans ? plans.Select(p => new
+        {
+            route = p.Route, items = p.Items.Select(i => $"{i.Id}:{i.Name}"), abilityHaste = p.AbilityHaste, ultimateHaste = p.UltimateHaste,
+            projection = p.Projection, ultimatePassives = p.Passives.Length == 0 ? null : p.Passives
+        }) : null
     }, Canonical);
 
     public string Hash(string model) => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(
@@ -54,7 +59,7 @@ public sealed record ItemOutcome(bool Ok, ItemAdvice? Advice, string Message, Ai
 // augments, preference) keeps the prompt small; the provider ranks and explains 3 picks.
 public sealed class ItemAdvisor(IAiProvider provider, int maxCallsPerSession = 8)
 {
-    public const string PromptVersion = "items-v2";
+    public const string PromptVersion = "items-v3";
     public const int Picks = 3, MaxCandidates = 15;
     readonly Dictionary<string, ItemAdvice> cache = new();
     public int CallsThisSession { get; private set; }
@@ -66,8 +71,11 @@ public sealed class ItemAdvisor(IAiProvider provider, int maxCallsPerSession = 8
         "你是《英雄联盟》海克斯大乱斗的出装助手。根据英雄定位、等级与属性、双方阵容、已有装备和已选海克斯，" +
         "从 candidates 中按优先顺序选出接下来最值得购买的 3 件装备（id 必须来自 candidates，不可重复）。" +
         "candidates 的 ultimate 字段是与终极技能相关的被动（如终极技能加速、返还大招冷却），对偏好大招频率的英雄尤其重要。" +
+        "逐一检查已选海克斯效果与候选装备的具体配合（如海克斯按暴击、攻速、生命值、法强或某种技能放大），有明确配合的装备优先。" +
         "只使用输入中的装备属性，不编造数值或胜率；reason 用简体中文不超过 40 字，说明与阵容/海克斯/偏好的关系。" +
-        "basis 一句话总结思路。信息严重不足时 insufficientData=true。";
+        "basis 一句话总结思路。信息严重不足时 insufficientData=true。" +
+        "若输入含 ultimatePlans（玩家决定大招频率优先）：不考虑敌方阵容；3 件推荐依次取自最合适方案中尚未拥有的装备，" +
+        "可结合已选海克斯在方案间取舍；basis 说明选了哪套方案及其 projection（只引用输入中的数字）。";
 
     static readonly Dictionary<string, Dictionary<string, double>> RoleWeights = new()
     {
@@ -98,6 +106,7 @@ public sealed class ItemAdvisor(IAiProvider provider, int maxCallsPerSession = 8
         for (var r = 0; r < championTags.Length; r++)
             if (RoleWeights.TryGetValue(championTags[r], out var w))
                 foreach (var (tag, value) in w) weights[tag] = weights.GetValueOrDefault(tag) + value * (r == 0 ? 1 : 0.5);
+        if (prefersUltimate) enemies = [];   // owner decision: ultimate-priority builds ignore the enemy composition
         var enemyMagic = enemies.Count(e => e.Tags.FirstOrDefault() == "Mage");
         var enemyPhysical = enemies.Count(e => e.Tags.FirstOrDefault() is "Marksman" or "Assassin" or "Fighter");
         var enemyTanks = enemies.Count(e => e.Tags.Contains("Tank"));
@@ -134,12 +143,24 @@ public sealed class ItemAdvisor(IAiProvider provider, int maxCallsPerSession = 8
         TeamMember[] allies, TeamMember[] enemies, ItemRef[] owned, AugmentFact[] augments, ChampionPreference? preference,
         IEnumerable<ItemInfo> completed)
     {
-        var prefersUlt = preference?.PreferredPlaystyle.StartsWith("ultimate") == true;
-        var scored = Score(completed, championTags, enemies, augments, prefersUlt, owned.Select(o => o.Id), champion.Key);
+        var prefersUlt = Preferences.UltimatePriority(preference);
+        if (prefersUlt) enemies = [];
+        var all = completed as IReadOnlyCollection<ItemInfo> ?? [.. completed];
+        var scored = Score(all, championTags, enemies, augments, prefersUlt, owned.Select(o => o.Id), champion.Key);
         var candidates = scored.Where(x => !x.Item.Boots).Take(MaxCandidates - 1).Select(x => x.Item)
             .Concat(scored.Where(x => x.Item.Boots).Take(1).Select(x => x.Item)).ToArray();
+        UltimatePlan[]? plans = null;
+        if (prefersUlt)
+        {
+            plans = UltimatePlanner.Plan(all, championTags, owned.Select(o => o.Id), champion);
+            // Plan items first (best plan in order), then the rule-scored rest, within the candidate limit.
+            var planned = plans.SelectMany(p => p.Items).Where(i => owned.All(o => o.Id != i.Id)).DistinctBy(i => i.Id).ToArray();
+            var merged = planned.Concat(candidates).DistinctBy(c => c.Id).ToArray();
+            var bootsId = merged.FirstOrDefault(c => c.Boots)?.Id;   // keep one boots option
+            candidates = [.. merged.Where(c => !c.Boots || c.Id == bootsId).Take(MaxCandidates)];
+        }
         return new(patch, champion, championTags, level, stats, allies, enemies, owned, augments,
-            preference is null ? null : $"{preference.Goal}；{Preferences.Guidance(preference)}", candidates);
+            preference is null ? null : $"{preference.Goal}；{Preferences.Guidance(preference)}", candidates, plans);
     }
 
     public static JsonObject Schema()
@@ -218,5 +239,111 @@ public sealed class ItemAdvisor(IAiProvider provider, int maxCallsPerSession = 8
             .Select(m => m.Value).Where(n => !known.Contains(n)).Select(n => $"{p.Name}：数值 {n} 不在已验证输入中")).Distinct().ToArray();
         advice = new([.. picks], basis.Length > 200 ? basis[..200] : basis, insufficient, warnings);
         return true;
+    }
+}
+
+// A full-build route for ultimate-priority champions: owned completed items plus additions, with the
+// verified haste totals from Data Dragon text and a projected rank-3 ultimate cooldown.
+public sealed record UltimatePlan(string Route, ItemInfo[] Items, int AbilityHaste, int UltimateHaste, string[] Passives, string? Projection);
+
+public static partial class UltimatePlanner
+{
+    public const int Slots = 6, MaxPlans = 3;
+
+    [System.Text.RegularExpressions.GeneratedRegex(@"(\d+)\s*技能[疾急]速")]
+    private static partial System.Text.RegularExpressions.Regex AbilityHasteText();
+    [System.Text.RegularExpressions.GeneratedRegex(@"(\d+)\s*终极技能[加急疾]速")]
+    private static partial System.Text.RegularExpressions.Regex UltimateHasteText();
+
+    public static int AbilityHaste(ItemInfo i) =>
+        AbilityHasteText().Matches(i.Stats).Sum(m => int.Parse(m.Groups[1].Value, System.Globalization.CultureInfo.InvariantCulture));
+    public static int UltimateHaste(ItemInfo i) => i.Ultimate is { } u && UltimateHasteText().Match(u) is { Success: true } m
+        ? int.Parse(m.Groups[1].Value, System.Globalization.CultureInfo.InvariantCulture) : 0;
+
+    // Routes are built from the role-fitting "ultimate core" (ultimate haste, refunds, cast triggers): every
+    // subset of the core, filled with the highest-haste role-fitting items and one pair of haste boots, ranked by
+    // total haste toward the ultimate. Items are never combined across roles (no AD core for a mage).
+    public static UltimatePlan[] Plan(IReadOnlyCollection<ItemInfo> items, string[] championTags, IEnumerable<int> owned, ChampionFact champion)
+    {
+        var have = owned.ToHashSet();
+        var ownedItems = items.Where(i => have.Contains(i.Id)).ToArray();
+        var scored = ItemAdvisor.Score(items, championTags, [], [], true, have, champion.Key);
+        bool RoleFit(string[] why) => why.Any(t => t is not ("AbilityHaste" or "CooldownReduction" or "UltimateHaste" or "Ultimate"));
+        var boots = ownedItems.Any(i => i.Boots) ? null
+            : items.Where(i => i.Boots && AbilityHaste(i) > 0).OrderByDescending(AbilityHaste).ThenBy(i => i.Id).FirstOrDefault();
+        var free = Slots - ownedItems.Length - (boots is null ? 0 : 1);
+        if (free < 0) return [];
+
+        var routes = new List<UltimatePlan[]>();
+        foreach (var (route, accepts) in Routes(championTags))
+        {
+            var fit = scored.Where(x => !x.Item.Boots && RoleFit(x.Why) && accepts(x.Item)).ToArray();
+            var core = fit.Where(x => x.Item.Ultimate is not null).Take(5).Select(x => x.Item).ToArray();
+            var filler = fit.Where(x => x.Item.Ultimate is null && AbilityHaste(x.Item) > 0)
+                .OrderByDescending(x => AbilityHaste(x.Item)).ThenByDescending(x => x.Score).Select(x => x.Item).ToArray();
+            routes.Add(Combine(route, core, filler, boots, ownedItems, free, champion.Ultimate));
+        }
+        // The best plan of each route first (so an AP and an AD route both show for mixed champions), then the rest.
+        return [.. routes.Where(r => r.Length > 0).Select(r => r[0]).OrderByDescending(Total)
+            .Concat(routes.SelectMany(r => r.Skip(1)).OrderByDescending(Total))
+            .DistinctBy(p => string.Join(",", p.Items.Select(i => i.Id).Order()))
+            .Take(MaxPlans)];
+    }
+
+    static int Total(UltimatePlan p) => p.AbilityHaste + p.UltimateHaste;
+
+    // Build routes from Data Dragon role tags (primary, then secondary). A route never mixes damage types.
+    // A secondary Support tag adds no route (Ashe and Blitzcrank are not AP builds).
+    static IEnumerable<(string Route, Func<ItemInfo, bool> Accepts)> Routes(string[] tags)
+    {
+        static bool Has(ItemInfo i, params string[] t) => i.Tags.Any(t.Contains);
+        var seen = new HashSet<string>();
+        for (var n = 0; n < tags.Length; n++)
+        {
+            (string, Func<ItemInfo, bool>)? r = tags[n] switch
+            {
+                "Marksman" or "Assassin" or "Fighter" => ("AD", i => Has(i, "Damage", "CriticalStrike", "AttackSpeed", "ArmorPenetration", "OnHit") && !Has(i, "SpellDamage")),
+                "Mage" => ("AP", i => Has(i, "SpellDamage") && !Has(i, "Damage", "CriticalStrike")),
+                "Tank" => ("坦克", i => Has(i, "Health", "Armor", "SpellBlock") && !Has(i, "CriticalStrike", "SpellDamage")),
+                "Support" when n == 0 => ("辅助", i => !Has(i, "Damage", "CriticalStrike")),
+                _ => null
+            };
+            if (r is { } route && seen.Add(route.Item1)) yield return route;
+        }
+    }
+
+    static UltimatePlan[] Combine(string route, ItemInfo[] core, ItemInfo[] filler, ItemInfo? boots, ItemInfo[] ownedItems, int free, UltimateInfo? ult)
+    {
+        var plans = new List<UltimatePlan>();
+        for (var mask = 0; mask < 1 << core.Length; mask++)
+        {
+            var picked = core.Where((_, n) => (mask & (1 << n)) != 0).ToArray();
+            if (picked.Length > free) continue;
+            var build = picked.Concat(filler.Take(free - picked.Length)).ToList();
+            if (boots is not null) build.Add(boots);
+            var all = ownedItems.Concat(build).ToArray();
+            int ah = all.Sum(AbilityHaste), uh = all.Sum(UltimateHaste);
+            plans.Add(new(route, build.ToArray(), ah, uh,
+                [.. all.Where(i => i.Ultimate is not null && UltimateHaste(i) == 0).Select(i => $"{i.Name}：{i.Ultimate}")],
+                Project(ult, ah, uh)));
+        }
+        return [.. plans.OrderByDescending(Total).ThenByDescending(p => p.Passives.Length)
+            .DistinctBy(p => string.Join(",", p.Items.Select(i => i.Id).Order()))];
+    }
+
+    // Rank-3 ultimate cooldown: base × 100 / (100 + ability haste + ultimate haste). Items only: excludes
+    // augments, runes, refunds and resets. Charge ultimates report per-charge recovery, not the cast lockout.
+    public static string? Project(UltimateInfo? ult, int abilityHaste, int ultimateHaste)
+    {
+        if (ult is null) return null;
+        var inv = System.Globalization.CultureInfo.InvariantCulture;
+        var haste = abilityHaste + ultimateHaste;
+        string F(double v) => v.ToString("0.#", inv);
+        if (ult.MaxCharges is not null)
+            return ult.RechargeByRank is { Length: > 0 } rr
+                ? $"3级大招每层充能约{F(rr[^1] * 100.0 / (100 + haste))}秒（基础{F(rr[^1])}秒，急速合计{haste}；仅装备，不含海克斯与返还）" : null;
+        var parts = ult.Cooldown.Split('/');
+        if (!double.TryParse(parts[^1], System.Globalization.NumberStyles.Float, inv, out var cd) || cd <= 0) return null;
+        return $"3级大招冷却约{F(cd * 100 / (100 + haste))}秒（基础{F(cd)}秒，急速合计{haste}；仅装备，不含海克斯与返还）";
     }
 }

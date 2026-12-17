@@ -57,12 +57,15 @@ internal static class AnalysisTests
 
         await T.Case("context: de-identified, canonical hash ignores revision and order", () =>
         {
-            var a = Context(c);
+            var a = Context(c, "Sivir");   // no preference: enemies are kept
             var json = a.ToPromptJson();
             T.Check(!json.Contains('#') && !json.Contains("riotId"), "no account identifiers");
             T.Check(json.Contains("220013:未验证") && json.Contains("3071:黑色切割者"), "raw item IDs preserved, unverified marked");
             var reordered = a with { Revision = 99, Enemies = ["Jax", "Brand"] };
             T.Equal(a.Hash("m", "p"), reordered.Hash("m", "p"), "revision/order independent");
+            var ashe = Context(c);
+            T.Check(ashe.Enemies.Length == 0 && !ashe.ToPromptJson().Contains("Brand") && ashe.ToPromptJson().Contains("大招频率优先"),
+                "ultimate-priority champion: enemy team ignored, priority guidance sent");
             T.Check(a.Hash("m", "p") != a.Hash("m2", "p") && a.Hash("m", "p") != a.Hash("m", "p2"), "model and prompt version in hash");
             var withPrior = Context(c, prior: ["ARAM_escAPADe"]);
             T.Check(withPrior.Hash("m", "p") != a.Hash("m", "p") && withPrior.Confirmed.Single().Round == 1, "confirmed choice changes context");
@@ -80,9 +83,10 @@ internal static class AnalysisTests
             T.Throws<InvalidOperationException>(() => AnalysisContext.Build(c, empty.Snapshot(), new("Ashe", null, null), null, [], [], [], null, null), "no options");
         });
 
-        await T.Case("preferences: five champions, ultimate guidance", () =>
+        await T.Case("preferences: six champions, ultimate priority guidance", () =>
         {
-            T.Check(Prefs.Select(p => (p.ChampionKey, p.ChampionId)).SequenceEqual([("Ashe", 22), ("Teemo", 17), ("Caitlyn", 51), ("Jinx", 222), ("Karthus", 30)]), "ids");
+            T.Check(Prefs.Select(p => (p.ChampionKey, p.ChampionId)).SequenceEqual([("Ashe", 22), ("Teemo", 17), ("Caitlyn", 51), ("Jinx", 222), ("Karthus", 30), ("Blitzcrank", 53)]), "ids");
+            T.Check(Prefs.All(Preferences.UltimatePriority), "all six are ultimate priority");
             T.Check(Preferences.Guidance(Prefs[1]).Contains("充能恢复与冷却"), "Teemo charge vs cooldown");
             T.Check(Preferences.Guidance(Prefs[0]).Contains("终极技能急速与普通技能急速") && Preferences.Guidance(Prefs[0]).Contains("不承诺零冷却"), "haste distinction");
         });

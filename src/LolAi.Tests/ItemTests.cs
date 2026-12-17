@@ -24,7 +24,9 @@ internal static class ItemTests
         "\"3065\":" + Item("振奋盔甲", 2700, "\"Health\",\"SpellBlock\",\"AbilityHaste\"", "<attention>450</attention> 生命<br><attention>60</attention> 魔法防御"),
         "\"1038\":" + Item("暴风之剑", 1300, "\"Damage\"", "<attention>40</attention> 物理攻击", into: "3031"),
         "\"3006\":" + Item("狂战士胫甲", 1100, "\"Boots\",\"AttackSpeed\"", "<attention>25%</attention> 攻击速度"),
-        "\"3158\":" + Item("明朗之靴", 900, "\"Boots\",\"AbilityHaste\"", "<attention>10</attention> 技能急速"),
+        "\"3158\":" + Item("明朗之靴", 900, "\"Boots\",\"AbilityHaste\"", "<attention>10</attention> 技能急速", into: "3171"),
+        "\"3171\":" + Item("绯色明悟", 900, "\"Boots\",\"AbilityHaste\"", "<attention>20</attention> 技能急速", map12: false),
+        "\"3073\":" + Item("实验海克斯板", 3000, "\"Health\",\"Damage\",\"AttackSpeed\",\"AbilityHaste\"", "<attention>40</attention> 物理攻击<br><attention>450</attention> 生命", passive: "<passive>海克斯充能</passive>获得30终极技能加速。"),
         "\"3118\":" + Item("恶念", 3000, "\"SpellDamage\",\"Mana\",\"AbilityHaste\"", "<attention>90</attention> 魔法攻击", plain: "", passive: "<passive>轻藐</passive>获得20终极技能加速。"),
         "\"2512\":" + Item("猎魔者弩箭", 2800, "\"AttackSpeed\",\"CriticalStrike\",\"NonbootsMovement\"", "<attention>25%</attention> 攻击速度", passive: "<passive>暗夜守望</passive>获得30终极技能加速。"),
         "\"3599\":" + Item("黑色长矛", 0 + 2500, "\"Damage\",\"CriticalStrike\"", "x", required: "Kalista"),
@@ -40,7 +42,9 @@ internal static class ItemTests
           "Lux":{"key":"99","name":"拉克丝","title":"x","tags":["Mage","Support"]},
           "Zyra":{"key":"143","name":"婕拉","title":"x","tags":["Mage","Support"]},
           "Malphite":{"key":"54","name":"墨菲特","title":"x","tags":["Tank","Fighter"]},
-          "Teemo":{"key":"17","name":"提莫","title":"x","tags":["Marksman","Mage"]}}}
+          "Teemo":{"key":"17","name":"提莫","title":"x","tags":["Marksman","Mage"]},
+          "Karthus":{"key":"30","name":"卡尔萨斯","title":"x","tags":["Mage"]},
+          "Blitzcrank":{"key":"53","name":"布里茨","title":"x","tags":["Tank","Support"]}}}
         """;
 
     // SYNTHETIC Data Dragon detail + CommunityDragon bin for a charge-based ultimate.
@@ -80,7 +84,7 @@ internal static class ItemTests
             await T.Case("items: completed-item filter (map 12, legendary, boots; no components, other maps, 6-digit)", () =>
             {
                 var ids = dd.CompletedItems.Select(i => i.Id).Order().ToArray();
-                T.Check(ids.SequenceEqual([2512, 3006, 3031, 3046, 3065, 3071, 3089, 3118, 3156, 3158, 3599]), string.Join(",", ids));
+                T.Check(ids.SequenceEqual([2512, 3006, 3031, 3046, 3065, 3071, 3073, 3089, 3118, 3156, 3158, 3599]), string.Join(",", ids) + " (3158 kept: its upgrade is not sold on map 12)");
                 T.Check(dd.CompletedItem(2512) is { UltimateHaste: true, Ultimate: "暗夜守望获得30终极技能加速" }, dd.CompletedItem(2512)!.Ultimate ?? "null");
                 T.Check(dd.CompletedItem(3031)!.Ultimate is null && dd.CompletedItem(3599)!.RequiredChampion == "Kalista", "no ult passive; champion-exclusive flagged");
                 T.Equal("75 物理攻击，25% 暴击机率", dd.CompletedItem(3031)!.Stats, "stats text");
@@ -111,9 +115,10 @@ internal static class ItemTests
                 var noUlt = ItemAdvisor.Score(dd.CompletedItems, ["Marksman"], [], [], false, []);
                 T.Check(ult.First(x => x.Item.Id == 3071).Score > noUlt.First(x => x.Item.Id == 3071).Score, "ultimate preference boosts haste");
                 var crit = new AugmentFact("x", "x", "Gold", "获得50%暴击机率。", true);
-                T.Check(ItemAdvisor.Score(dd.CompletedItems, ["Fighter"], [], [crit], false, []).Take(3).Any(x => x.Item.Tags.Contains("CriticalStrike")), "crit augment pulls crit items");
+                double Ie(AugmentFact[] a) => ItemAdvisor.Score(dd.CompletedItems, ["Fighter"], [], a, false, []).First(x => x.Item.Id == 3031).Score;
+                T.Check(Ie([crit]) > Ie([]), "crit augment pulls crit items");
                 var ultAdc = ItemAdvisor.Score(dd.CompletedItems, ["Marksman"], [], [], true, [], "Ashe");
-                T.Equal(2512, ultAdc[0].Item.Id, "ultimate-frequency marksman: ultimate-haste item first");
+                T.Check(ultAdc.Take(2).Select(x => x.Item.Id).Order().SequenceEqual([2512, 3073]), "ultimate-frequency marksman: the two ultimate-haste AD items first");
                 T.Check(ultAdc.All(x => x.Item.Id != 3599), "champion-exclusive item hidden from others");
                 var ultMage = ItemAdvisor.Score(dd.CompletedItems, ["Mage"], [], [], true, [], "Karthus");
                 T.Equal(3118, ultMage[0].Item.Id, "ultimate-frequency mage: AP ultimate-haste item first");
@@ -121,6 +126,30 @@ internal static class ItemTests
                 T.Check(ItemAdvisor.Score(dd.CompletedItems, ["Marksman"], [], [], false, [], "Kalista").Any(x => x.Item.Id == 3599), "offered to its champion");
                 var owned = ItemAdvisor.Score(dd.CompletedItems, ["Marksman"], [], [], false, [3031, 3006]);
                 T.Check(owned.All(x => x.Item.Id != 3031 && !x.Item.Boots), "owned items and second boots excluded");
+                var mages = new[] { M("Brand"), M("Lux"), M("Zyra") };
+                T.Check(ItemAdvisor.Score(dd.CompletedItems, ["Marksman"], mages, [], true, [], "Ashe").Select(x => x.Item.Id)
+                    .SequenceEqual(ultAdc.Select(x => x.Item.Id)), "ultimate priority ignores the enemy composition");
+            });
+
+            await T.Case("items: ultimate build plans stay in one damage type and project the cooldown", () =>
+            {
+                UltimatePlan[] Plans(string key, int[]? owned = null) => UltimatePlanner.Plan(dd.CompletedItems, dd.FindChampion(key)!.Tags, owned ?? [],
+                    new ChampionFact(key, null, new UltimateInfo("R", "100/80/60", null, "synthetic")));
+                var ashe = Plans("Ashe");
+                T.Check(ashe.Length > 1 && ashe[0].Items.Any(i => i.Id == 2512) && ashe[0].Items.Any(i => i.Id == 3073), "Ashe: both 30 ultimate-haste AD items: " + string.Join(",", ashe[0].Items.Select(i => i.Id)));
+                T.Check(ashe[0].Items.Any(i => i.Id == 3158), "haste boots in the plan");
+                T.Check(ashe.All(p => p.Route == "AD" && p.Items.All(i => !i.Tags.Contains("SpellDamage"))), "Ashe: no AP item in any plan");
+                T.Check(Plans("Karthus").All(p => p.Route == "AP" && p.Items.All(i => !i.Tags.Contains("CriticalStrike"))), "Karthus: AP only");
+                T.Check(Plans("Karthus")[0].Items.Any(i => i.Id == 3118), "Karthus: 恶念 in the top plan");
+                T.Check(Plans("Teemo").Select(p => p.Route).Distinct().Count() == 2, "Teemo: both AP and AD routes shown");
+                T.Check(Plans("Blitzcrank").All(p => p.Route == "坦克") && Plans("Blitzcrank")[0].Items.Any(i => i.Id == 3073), "Blitzcrank: tank route only, secondary Support adds no AP route");
+                var p0 = ashe[0];
+                T.Check(p0.UltimateHaste == 60 && p0.Projection!.Contains($"急速合计{p0.AbilityHaste + 60}"), p0.Projection!);
+                var expected = (60 * 100.0 / (100 + p0.AbilityHaste + 60)).ToString("0.#", System.Globalization.CultureInfo.InvariantCulture);
+                T.Check(p0.Projection!.StartsWith($"3级大招冷却约{expected}秒"), "rank-3 cooldown formula");
+                T.Check(Plans("Ashe", [2512]).All(p => p.Items.All(i => i.Id != 2512) && p.UltimateHaste >= 30), "owned item counted, not re-offered");
+                T.Equal("3级大招每层充能约12.5秒（基础25秒，急速合计100；仅装备，不含海克斯与返还）",
+                    UltimatePlanner.Project(new("R", "0.25", 3, "x", [3, 4, 5], [35, 30, 25]), 60, 40), "charge projection");
             });
 
             ItemContext Context(int[]? owned = null, string champion = "Ashe") => ItemAdvisor.BuildContext("16.24",
@@ -135,7 +164,8 @@ internal static class ItemTests
                 var ctx = Context([3031]);
                 T.Check(ctx.Candidates.All(i => i.Id != 3031) && ctx.Candidates.Count(i => i.Boots) == 1, "owned removed; one boots option");
                 var json = ctx.ToPromptJson();
-                T.Check(json.Contains("3031:无尽之刃") && json.Contains("Brand(Mage)") && !json.Contains("#") && json.Length < 2500, $"prompt ({json.Length} chars)");
+                T.Check(json.Contains("3031:无尽之刃") && !json.Contains("Brand") && json.Contains("ultimatePlans") && !json.Contains("#") && json.Length < 4000, $"prompt ({json.Length} chars)");
+                T.Check(Context(null, "Sivir").ToPromptJson().Contains("Brand(Mage)"), "enemies kept without ultimate priority");
                 var first = await advisor.RecommendAsync(ctx, default);
                 T.Check(first.Ok && first.Advice!.Picks.Length == 3 && first.Advice.Picks.All(p => ctx.Candidates.Any(x => x.Id == p.Id)), first.Message);
                 var again = await advisor.RecommendAsync(ctx with { Level = 12 }, default);

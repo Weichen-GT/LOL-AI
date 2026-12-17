@@ -37,10 +37,17 @@
       "displayName": "死歌",
       "preferredPlaystyle": "ultimate_frequency",
       "goal": "frequent global magic damage"
+    },
+    {
+      "championId": 53,
+      "championKey": "Blitzcrank",
+      "displayName": "机器人",
+      "preferredPlaystyle": "ultimate_frequency",
+      "goal": "frequent Static Field damage and silence"
     }
   ],
   "constraints": {
-    "preference": "prefer when viable; do not force",
+    "preference": "ultimate frequency first (owner decision 2026-12-17); ignore the enemy composition",
     "verifyPatchAndMode": true,
     "considerExistingAugmentsAndEquipment": true,
     "distinguishChargeRecoveryFromCooldown": true,
