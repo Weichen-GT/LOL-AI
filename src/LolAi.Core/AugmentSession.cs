@@ -9,6 +9,8 @@ public sealed record AugmentSnapshot(string CatalogVersion, string ChampionKey,
 
 public sealed class AugmentSession
 {
+    // ARAM Mayhem usually offers three cards but can offer four.
+    public const int MaxOptions = 4;
     private readonly SortedDictionary<int, string> confirmed = new();
     private string[] options = [];
     private int? openRound;
@@ -33,9 +35,9 @@ public sealed class AugmentSession
             (confirmed.Count > 0 && round <= confirmed.Keys.Max()))
             throw new InvalidOperationException("Out-of-order or already confirmed round.");
         var next = verifiedIds.ToArray();
-        if (next.Length is < 1 or > 3 || next.Any(string.IsNullOrWhiteSpace) ||
+        if (next.Length is < 1 or > MaxOptions || next.Any(string.IsNullOrWhiteSpace) ||
             next.Distinct(StringComparer.Ordinal).Count() != next.Length)
-            throw new ArgumentException("Expected one to three distinct verified catalog IDs.");
+            throw new ArgumentException($"Expected one to {MaxOptions} distinct verified catalog IDs.");
         if (openRound == round && options.SequenceEqual(next, StringComparer.Ordinal))
             return revision;
         openRound = round;

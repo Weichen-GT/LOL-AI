@@ -88,6 +88,7 @@ internal static class LiveTests
             var empty = await Frame("empty");
             var round2 = await Frame("r2", "ARAM_ItsCritical", "ARAM_WithHaste", "ARAM_ThreadtheNeedle");
             var single = await Frame("single", "ARAM_ItsCritical");
+            var four = await Frame("four", "ARAM_UltimateRevolution", "ARAM_SkilledSniper", "ARAM_CelestialBody", "ARAM_WithHaste");
 
             await T.Case("live controller: detect, analyze, reroll, close, confirm by hotkey, next round", async () =>
             {
@@ -139,6 +140,13 @@ internal static class LiveTests
                 await Tick();
                 var snap = live.Session!.Snapshot();
                 T.Check(snap.OpenRound == 2 && snap.HistoryComplete && view.Last!.Cards.Length == 3, "round 2 with complete history");
+
+                T.Check(live.ConfirmChoice(2), "round 2 recorded");
+                source.Frame = empty; await Tick(); await Tick();
+                source.Frame = four;
+                await Tick();
+                T.Check(view.Last!.Round == 3 && view.Last.Cards.Length == 4 && view.Last.Cards.Count(x => x.Rank is not null) is 0 or 4, "four-card round analyzed");
+                T.Check(live.ConfirmChoice(4) && live.Session!.Snapshot().Confirmed.Last().Id == "ARAM_WithHaste", "fourth card recorded with Alt+Shift+4");
 
                 source.Foreground = false;
                 await Tick();

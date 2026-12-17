@@ -12,12 +12,12 @@ namespace LolAi.Windows;
 
 // Click-through, non-activating, topmost overlay pinned to the top-right of the game client area.
 // Excluded from screen capture where supported so it never feeds back into recognition.
-// Hotkeys: Alt+Shift+1/2/3 record the picked card, Alt+Shift+S save the current frame, Alt+Shift+F10 close.
+// Hotkeys: Alt+Shift+1..4 record the picked card, Alt+Shift+S save the current frame, Alt+Shift+F10 close.
 internal sealed class LiveOverlay : Window, ILiveView
 {
     const int GwlExStyle = -20, WsExTransparent = 0x20, WsExNoActivate = 0x08000000, WsExToolWindow = 0x80;
     const int WmHotkey = 0x0312, ModAltShift = 0x0001 | 0x0004 | 0x4000;
-    const int HotkeyClose = 10, HotkeySave = 11, HotkeyItems = 12, HotkeyPick = 1;   // pick ids 1..3
+    const int HotkeyClose = 10, HotkeySave = 11, HotkeyItems = 12, HotkeyPick = 1;   // pick ids 1..4
     static readonly Brush Ink = new SolidColorBrush(Color.FromRgb(235, 236, 240));
     static readonly Brush Muted = new SolidColorBrush(Color.FromRgb(165, 172, 182));
     static readonly Brush Gold = new SolidColorBrush(Color.FromRgb(240, 200, 100));
@@ -68,7 +68,7 @@ internal sealed class LiveOverlay : Window, ILiveView
             Register(HotkeyClose, 0x79);              // F10
             Register(HotkeySave, 0x53);               // S
             Register(HotkeyItems, 0x49);              // I
-            for (var i = 0; i < 3; i++) Register(HotkeyPick + i, (uint)(0x31 + i));   // 1..3
+            for (var i = 0; i < AugmentSession.MaxOptions; i++) Register(HotkeyPick + i, (uint)(0x31 + i));   // 1..4
         };
         Closed += (_, _) =>
         {
@@ -92,7 +92,7 @@ internal sealed class LiveOverlay : Window, ILiveView
         if (id == HotkeyClose) Close();
         else if (id == HotkeySave) SaveFrameRequested?.Invoke();
         else if (id == HotkeyItems) ItemsRequested?.Invoke();
-        else if (id >= HotkeyPick && id < HotkeyPick + 3) PickRequested?.Invoke(id - HotkeyPick + 1);
+        else if (id >= HotkeyPick && id < HotkeyPick + AugmentSession.MaxOptions) PickRequested?.Invoke(id - HotkeyPick + 1);
         return IntPtr.Zero;
     }
 
@@ -170,7 +170,7 @@ internal sealed class LiveOverlay : Window, ILiveView
             }
         }
         content.Children.Add(Text(s.Round is not null
-            ? "Alt+Shift+1/2/3 记录所选 · I 刷新出装 · S 存截图 · F10 关闭"
+            ? s.Cards.Length == 4 ? "Alt+Shift+1/2/3/4 记录所选 · I 刷新出装 · S 存截图 · F10 关闭" : "Alt+Shift+1/2/3 记录所选 · I 刷新出装 · S 存截图 · F10 关闭"
             : "Alt+Shift+I 刷新出装 · Alt+Shift+F10 关闭", 10.5, Muted, top: 6));
     }
 

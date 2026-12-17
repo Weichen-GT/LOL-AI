@@ -10,7 +10,7 @@ publish\LolAi.Windows.exe                  # or: dotnet run --project src/LolAi.
 
 One command: the small **LOL-AI 海克斯助手** window opens, loads data and starts the live overlay automatically, using OpenAI when `OPENAI_API_KEY` is set and the free rule-based mode otherwise. Then play Mayhem in borderless mode. It watches the game window by itself: when augment cards appear, the top-right overlay shows **推荐** with short reasons and **出装建议** (next 3 items). You never need to take screenshots.
 
-Hotkeys: **Alt+Shift+1/2/3** record the card you took (the game doesn't expose your pick) · Alt+Shift+I refresh items · Alt+Shift+S optionally save a frame for calibration · Alt+Shift+F10 close the overlay. See [docs/LIVE_OVERLAY.md](docs/LIVE_OVERLAY.md).
+Hotkeys: **Alt+Shift+1/2/3/4** record the card you took (from the left; Mayhem can show four cards) (the game doesn't expose your pick) · Alt+Shift+I refresh items · Alt+Shift+S optionally save a frame for calibration · Alt+Shift+F10 close the overlay. See [docs/LIVE_OVERLAY.md](docs/LIVE_OVERLAY.md).
 
 `powershell -ExecutionPolicy Bypass -File scripts\publish.ps1` rebuilds the self-contained `publish\LolAi.Windows.exe` (no SDK needed to run it).
 
@@ -20,7 +20,7 @@ The offline window:
 
 This opens the offline analysis window:
 
-1. **截图识别**: open a saved PNG/JPEG of the augment selection screen. Windows OCR (Simplified Chinese) finds the card titles at any resolution or layout (1–3 cards) and matches them strictly against the patch catalog. Unknown or ambiguous cards must be corrected manually. You can also drag a box around a title to re-read it.
+1. **截图识别**: open a saved PNG/JPEG of the augment selection screen. Windows OCR (Simplified Chinese) finds the card titles at any resolution or layout (1–4 cards) and matches them strictly against the patch catalog. Unknown or ambiguous cards must be corrected manually. You can also drag a box around a title to re-read it.
 2. **本局记录与上下文**: choose a champion and confirm the current round's options. Enter earlier choices manually, then record the choice you actually made. Optionally add allies, enemies, raw item IDs and short notes. History completeness is tracked and reported.
    - **导入对局 JSON…** fills the champion, level, items, allies and enemies from a *saved* Live Client file. It also adds ability haste, other stats and the ultimate rank. Save the file with `curl.exe -k -s https://127.0.0.1:2999/liveclientdata/allgamedata -o game.json`, and use it after the game for offline review only. Player names and Riot IDs are used only to find you and are never kept or sent. The file contains no augments; those still come from screenshots or manual entry. Don't commit these files.
 3. **离线分析**: preview exactly what would be sent, then click 分析.

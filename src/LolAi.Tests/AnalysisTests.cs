@@ -47,6 +47,14 @@ internal static class AnalysisTests
             T.Check(!fresh.Snapshot().HistoryComplete, "fresh late session is not complete");
         });
 
+        await T.Case("session: four options allowed, five rejected", () =>
+        {
+            var s = new AugmentSession(c.Version, "Ashe", true);
+            var rev = s.ObserveOptions(1, ["ARAM_UltimateRevolution", "ARAM_SkilledSniper", "ARAM_CelestialBody", "ARAM_ItsCritical"]);
+            T.Check(s.TryConfirm(1, rev, "ARAM_ItsCritical"), "fourth card can be confirmed");
+            T.Throws<ArgumentException>(() => s.ObserveOptions(2, ["a", "b", "c", "d", "e"]), "five rejected");
+        });
+
         await T.Case("context: de-identified, canonical hash ignores revision and order", () =>
         {
             var a = Context(c);

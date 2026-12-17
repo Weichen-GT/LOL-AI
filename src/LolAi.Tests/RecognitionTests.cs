@@ -49,6 +49,8 @@ internal static class RecognitionTests
                 new("1280x720 three cards", new(1280, 720, [.. three.Select(id => Card(id))]), three),
                 new("716x855 two cards (fixture-sized)", new(716, 855, [Card(three[0]), Card(three[1])], CardScale: 1.15), [three[0], three[1]]),
                 new("one card", new(1920, 1080, [Card("ARAM_CelestialBody")]), ["ARAM_CelestialBody"]),
+                new("four cards 1920x1080", new(1920, 1080, [.. three.Select(id => Card(id)), Card("ARAM_ItsCritical")]), [.. three, "ARAM_ItsCritical"]),
+                new("four cards 2560x1080", new(2560, 1080, [.. three.Select(id => Card(id)), Card("ARAM_WithHaste")]), [.. three, "ARAM_WithHaste"]),
                 new("JPEG input", new(1920, 1080, [.. three.Select(id => Card(id))], Format: "jpg"), three),
                 new("low contrast", new(1920, 1080, [.. three.Select(id => Card(id))], Contrast: 0.35), three),
                 new("rerolled options", new(1920, 1080, [Card("ARAM_ItsCritical"), Card("ARAM_WithHaste"), Card("ARAM_ThreadtheNeedle")]),

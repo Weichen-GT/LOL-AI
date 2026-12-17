@@ -340,7 +340,7 @@ internal sealed class AnalysisWindow : Window
         var region = new PixelRect((int)Canvas.GetLeft(dragRect), (int)Canvas.GetTop(dragRect), (int)dragRect.Width, (int)dragRect.Height);
         dragRect = null;
         if (region.Width < 8 || region.Height < 8 || imagePath is null || services.Recognizer is not { } recognizer || services.Catalog is not { } catalog) return;
-        if (optionBoxes.Count >= 3) { SetStatus("已有 3 个选项；请先删除一个再框选。", Warn); return; }
+        if (optionBoxes.Count >= AugmentSession.MaxOptions) { SetStatus($"已有 {AugmentSession.MaxOptions} 个选项；请先删除一个再框选。", Warn); return; }
         try
         {
             var path = imagePath;
@@ -375,7 +375,7 @@ internal sealed class AnalysisWindow : Window
     void AddOptionRow(string? id, RecognizedCard? card, string? label)
     {
         if (services.Catalog is not { } c) return;
-        if (optionBoxes.Count >= 3) { SetStatus("最多 3 个选项。", Warn); return; }
+        if (optionBoxes.Count >= AugmentSession.MaxOptions) { SetStatus($"最多 {AugmentSession.MaxOptions} 个选项。", Warn); return; }
         var box = AugmentBox();
         box.ItemsSource = Items(c);
         if (id is not null) box.SelectedItem = ((AugmentItem[])box.ItemsSource).FirstOrDefault(i => i.Entry.Id == id);

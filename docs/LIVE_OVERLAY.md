@@ -13,11 +13,11 @@ The overlay uses OpenAI when `OPENAI_API_KEY` is set (starting the app is the op
 3. Cards count only when every visible card is recognized confidently. A new set opens a round; a changed set while the screen stays open is a reroll of the same round. Every new or rerolled set triggers one automatic analysis, limited by the per-game budget and the result cache.
 4. The overlay sits at the top-right of the game client area, about 12 % down. It shows **推荐** (the top-ranked card and the reason), each card's rank and a short synergy or trade-off line, and warnings. It is click-through, never takes focus, is hidden while the game is not in front, and is excluded from screen capture where Windows supports it.
 5. **出装建议**: the next 3 items, chosen from the map-12 completed items. Candidates are pre-filtered by your role, the enemy damage profile, your augments and your ultimate preference. Advice refreshes automatically when the enemies, your completed items or your recorded augments change; Alt+Shift+I forces a refresh. It has its own per-game request budget and cache.
-6. The app cannot see which card you picked. Press **Alt+Shift+1/2/3** to record it. Unrecorded rounds make later analyses say that history is incomplete.
+6. The app cannot see which card you picked. Press **Alt+Shift+1/2/3/4** (counted from the left; 4 when four cards are offered) to record it. Unrecorded rounds make later analyses say that history is incomplete.
 
 A screen counts as an augment selection only when at least 2 card titles are found in the middle band of the window, so a single augment name in a tooltip or scoreboard is ignored. Status lines are written to `%LOCALAPPDATA%\LolAi\live.log` (no player names or images) for troubleshooting.
 
-Hotkeys: Alt+Shift+1/2/3 record the pick · Alt+Shift+I refresh items · Alt+Shift+S save the current game frame to `Pictures\LolAi` (local only; useful for calibration) · Alt+Shift+F10 close the overlay.
+Hotkeys: Alt+Shift+1–4 record the pick · Alt+Shift+I refresh items · Alt+Shift+S save the current game frame to `Pictures\LolAi` (local only; useful for calibration) · Alt+Shift+F10 close the overlay.
 
 ## Requirements and limits
 

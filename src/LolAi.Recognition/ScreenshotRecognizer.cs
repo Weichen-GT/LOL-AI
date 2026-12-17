@@ -27,7 +27,7 @@ public delegate Task<PixelImage?> IconSource(AugmentEntry entry, CancellationTok
 
 // Offline recognition of Mayhem augment cards in a saved screenshot using Windows.Media.Ocr.
 // Titles are located by OCR anywhere in the image and matched strictly against the catalog,
-// so the 1–3 card layout and resolution are detected rather than hardcoded. Never selects a near
+// so the 1–4 card layout and resolution are detected rather than hardcoded. Never selects a near
 // match silently; icons only corroborate.
 public sealed class ScreenshotRecognizer
 {
@@ -87,7 +87,7 @@ public sealed class ScreenshotRecognizer
         var pixels = await image.GetPixelsAsync(scale, ct);
         var candidates = Candidates(await OcrTiledAsync(pixels, scale, stats, ct), catalog);
         PixelImage? enhanced = null;
-        if (candidates.Count(c => c.Match.IsConfident) < 3)
+        if (NeedsSecondPass(candidates, pixels.Width / scale))
         {
             // Second pass: suppress saturated icon pixels and stretch contrast (busy icons, dim text).
             enhanced = pixels.TextEmphasis();
@@ -121,7 +121,7 @@ public sealed class ScreenshotRecognizer
         for (var i = 0; i < ordered.Length; i++)
             cards.Add(await FinishAsync(i, ordered[i], ordered.Length, full, catalog, icons, ct));
         if (cards.Count == 0) warnings.Add("未检测到海克斯卡片标题。可框选标题区域重试，或手动选择。");
-        if (cards.Count > 3) warnings.Add($"检测到 {cards.Count} 个标题，超过常见的 3 张；请确认。");
+        if (cards.Count > AugmentSession.MaxOptions) warnings.Add($"检测到 {cards.Count} 个标题，超过最多的 {AugmentSession.MaxOptions} 张；请确认。");
         if (cards.Any(c => c.TitleBounds.Right >= image.Width - 2 || c.TitleBounds.X <= 1))
             warnings.Add("有卡片贴近图片边缘，可能被裁切；不会推测缺失的卡片。");
         return new(name, image.Width, image.Height, [.. cards], [.. warnings], total.ElapsedMilliseconds, stats.Ms, stats.Calls);
@@ -208,6 +208,17 @@ public sealed class ScreenshotRecognizer
                 best = Math.Min(best, PixelImage.HammingDistance(full.Crop(r).DifferenceHash(), reference));
             }
         return best;
+    }
+
+    // Cards are laid out centered. With fewer than 3 confident titles, or a group that is off-center
+    // (a 4th card or a dim/busy title probably missed), run the slower enhanced pass.
+    static bool NeedsSecondPass(List<Candidate> candidates, double imageWidth)
+    {
+        var found = candidates.Where(c => c.Match.IsConfident).Select(c => c.Bounds.CenterX).Order().ToArray();
+        if (found.Length < 3) return true;
+        if (found.Length >= AugmentSession.MaxOptions || candidates.Count > found.Length) return candidates.Count > found.Length;
+        var spacing = found.Zip(found.Skip(1), (a, b) => b - a).Average();
+        return Math.Abs(found.Average() - imageWidth / 2) > spacing * 0.25;
     }
 
     static List<Candidate> Candidates(IEnumerable<OcrSegment> segments, AugmentCatalog catalog) =>

@@ -140,7 +140,7 @@ public sealed class LiveController(ILiveSource source, ILiveView view, Screensho
             itemAdvice = null;
             itemStatus = null;
         }
-        // Keep round-specific prompts (e.g. "press Alt+Shift+1/2/3") until something else replaces them.
+        // Keep round-specific prompts (e.g. "press Alt+Shift+1–4") until something else replaces them.
         if (newGame || status.StartsWith("本地对局 API") || status.StartsWith("等待对局") || status.StartsWith("无法确定"))
             status = "对局中 · 等待海克斯选择界面";
     }
@@ -166,7 +166,7 @@ public sealed class LiveController(ILiveSource source, ILiveView view, Screensho
                 break;
             }
             case LiveEventKind.ScreenClosed:
-                status = snap.OpenRound is int r ? $"第 {r} 轮选择界面已关闭 · 按 Alt+Shift+1/2/3 记录所选" : "对局中 · 等待海克斯选择界面";
+                status = snap.OpenRound is int r ? $"第 {r} 轮选择界面已关闭 · 按 Alt+Shift+数字键（1–4）记录所选" : "对局中 · 等待海克斯选择界面";
                 break;
         }
     }
