@@ -15,4 +15,5 @@ jobs:
         with:
           dotnet-version: '10.0.x'
       - run: dotnet build src/LolAi.Windows/LolAi.Windows.csproj --configuration Release
+      - run: dotnet build src/LolAi.AiProbe/LolAi.AiProbe.csproj --configuration Release
       - run: dotnet run --project src/LolAi.Probe --configuration Release -- --self-test
