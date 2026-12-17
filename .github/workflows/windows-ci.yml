@@ -34,8 +34,12 @@ jobs:
         shell: powershell
         run: |
           $out = Join-Path $env:RUNNER_TEMP "lolai-smoke.png"
-          $p = Start-Process -FilePath "src/LolAi.Windows/bin/Release/net10.0-windows10.0.19041.0/LolAi.Windows.exe" -ArgumentList "--smoke-test", $out -Wait -PassThru
-          Get-Content ([IO.Path]::ChangeExtension($out, ".txt"))
+          $p = Start-Process -FilePath "src/LolAi.Windows/bin/Release/net10.0-windows10.0.19041.0/LolAi.Windows.exe" -ArgumentList "--smoke-test", $out -PassThru
+          $handle = $p.Handle   # ensures ExitCode is available after exit
+          if (-not $p.WaitForExit(180000)) { $p.Kill(); Write-Output "::error::UI smoke test timed out"; exit 1 }
+          $log = [IO.Path]::ChangeExtension($out, ".txt")
+          if (-not (Test-Path $log)) { Write-Output "::error::UI smoke test produced no log (exit $($p.ExitCode))"; exit 1 }
+          Get-Content $log | ForEach-Object { if ($_ -match '^(FAIL|ERROR)') { Write-Output "::error::$_" } else { Write-Output $_ } }
           exit $p.ExitCode
       - uses: actions/upload-artifact@v4
         if: always()
