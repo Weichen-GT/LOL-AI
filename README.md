@@ -14,11 +14,26 @@ Your pick is recorded automatically when you click a card. **Alt+Shift+1/2/3/4**
 
 `powershell -ExecutionPolicy Bypass -File scripts\publish.ps1` rebuilds the self-contained `publish\LolAi.Windows.exe` (no SDK needed to run it).
 
-Advanced: `--offline` opens the screenshot analysis window described below.
+## How recommendations are made
 
-The offline window:
+No win rates, pick rates or other statistics are used: there is no reliable Mayhem data source, so the model is forbidden to invent them. Recommendations are mechanical reasoning over verified patch data.
 
-This opens the offline analysis window:
+**Augments** (`src/LolAi.Core/AugmentAnalyzer.cs`): the model (`gpt-5.4-mini`) receives your champion and ultimate (cooldown, or charges and recharge time), level and stats, an estimated ultimate cooldown (ordinary ability haste only), both teams, your items, confirmed earlier augments with full effects (history flagged incomplete when picks are missing), the offered cards with their 16.24 effect text (unknown values marked `?`), and your playstyle preference. For each card it returns strengths, trade-offs, synergies/conflicts and uncertainty, plus a full ranking with a one-sentence reason for the top pick. It reports insufficient data rather than guessing; numbers in the output that are absent from the input are flagged. Without a key, the free rule mode only orders cards by whether their effect involves the ultimate, and only for ultimate-preference champions.
+
+**Items** (`src/LolAi.Core/ItemAdvisor.cs`): a deterministic scorer first selects about 15 candidates from Data Dragon map-12 completed items:
+- role weights (e.g. marksman: crit/attack speed/AD; mage: AP/magic penetration; tank: health/resists);
+- enemy profile (>=2 mages: magic resist; >=3 physical: armor; >=2 tanks: penetration);
+- keywords in your augments' effects (暴击, 攻击速度, 技能加速 …);
+- ultimate preference (extra ability-haste weight; a large bonus for role-fitting items with ultimate haste, a smaller one for other ultimate passives);
+- owned items, a second pair of boots and other champions' exclusive items are excluded.
+
+The model then picks 3 candidates in order with a short reason each.
+
+**Limitations:** reasoning is mechanical, not based on real match outcomes; the item rules are coarse (enemy type from the first role tag only, simple keyword matching); Mayhem-only item variants are excluded; real-game quality of the reasons is not yet verified.
+
+## Offline screenshot analysis
+
+`--offline` opens the offline analysis window:
 
 1. **截图识别**: open a saved PNG/JPEG of the augment selection screen. Windows OCR (Simplified Chinese) finds the card titles at any resolution or layout (1–4 cards) and matches them strictly against the patch catalog. Unknown or ambiguous cards must be corrected manually. You can also drag a box around a title to re-read it.
 2. **本局记录与上下文**: choose a champion and confirm the current round's options. Enter earlier choices manually, then record the choice you actually made. Optionally add allies, enemies, raw item IDs and short notes. History completeness is tracked and reported.
@@ -43,7 +58,7 @@ dotnet run --project src/LolAi.AiProbe                                          
 ## Tests
 
 ```powershell
-dotnet run --project src/LolAi.Tests              # 53 unit/integration/synthetic-OCR/live/item tests; fake providers, no network
+dotnet run --project src/LolAi.Tests              # 56 unit/integration/synthetic-OCR/live/item tests; fake providers, no network
 dotnet run --project src/LolAi.Probe -- --self-test
 dotnet run --project src/LolAi.OcrProbe -- --self-test
 dotnet build src/LolAi.Windows -c Release; src\LolAi.Windows\bin\Release\net10.0-windows10.0.19041.0\LolAi.Windows.exe --smoke-test smoke.png
@@ -58,18 +73,19 @@ OCR tests are reported as SKIP when the Simplified Chinese OCR capability is not
 | Patch-pinned Mayhem catalog (zh_MY + zh_CN/en_US aliases, mode-specific values, icons, cache, offline fallback) | Implemented, tested; see [docs/CATALOG.md](docs/CATALOG.md) |
 | Screenshot recognition (Windows OCR, layout detection, contrast/icon-suppression passes, manual region, icon corroboration) | Implemented. Tested on **synthetic** renders only: 27/27 titles, warm median ~0.2 s. **Real screenshot accuracy not yet verified.** |
 | Session memory (confirmed choices, rerolls/revisions, manual entry/correction, completeness) | Implemented, tested; in memory only |
-| AI analysis (OpenAI Responses, strict schema, store=false, validation, cache, coalescing, budget, usage) | Implemented, tested with mocks. **Real API call not yet run by the user.** |
+| AI analysis (OpenAI Responses, strict schema, store=false, validation, cache, coalescing, budget, usage) | Implemented, tested with mocks; real calls verified with the user's key on synthetic scenarios (`gpt-5.4-mini`, reasoning `none`, ~700–1,100 input / 120–400 output tokens per request; `docs/AI_SETUP.md`). |
 | Integrated WPF app | Implemented; UI smoke test drives demo → analysis → cache → record |
-| Static overlay | Demo only (unchanged); no window tracking yet |
-| Live overlay: augment detection + recommendation | Implemented; tested with synthetic frames and a stand-in game window. **Not yet run in a real game.** |
+| Overlay placement | Live overlay re-positions to the top right of the game's client area on each update (PerMonitorV2 DPI). Fullscreen, multi-monitor and DPI-change robustness untested. The static `--overlay` demo does not track the game. |
+| Live overlay: augment detection (1–4 cards) + recommendation + automatic pick recording from clicks | Implemented; tested with synthetic frames and a stand-in game window at 3440x1440. **Not yet run in a real game.** |
 | Item recommendations (live + offline) | Implemented; rule pre-filter over Data Dragon map-12 items, provider ranks 3. Mayhem-specific shop list not available from Riot data. |
 
 ## Known blockers
 
+- The live overlay and automatic pick recording have not been run in a real Mayhem game.
 - Real-world OCR accuracy needs your own screenshots. Run `LolAi.OcrProbe` on the original 716x855 cropped fixture and on full-resolution selection screens (not committed).
-- OpenAI verified with the user's key: `gpt-5.4-mini`, reasoning `none`, about 700–1,100 input and 120–400 output tokens per request (`docs/AI_SETUP.md`).
 - Catalog/icon redistribution terms are not legally reviewed (`docs/CATALOG.md`).
 - Riot-root TLS for the local Live Client API is implemented but not yet checked against a real game certificate.
+- Mayhem-specific item IDs (6-digit variants) are excluded; their equivalence to normal items is not verified.
 
 ## Scope and privacy
 
