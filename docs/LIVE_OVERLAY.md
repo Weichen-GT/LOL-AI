@@ -1,10 +1,10 @@
 # Live overlay (实时悬浮框)
 
 ```powershell
-dotnet run --project src/LolAi.Windows -- --live      # opens the app and starts the overlay
+publish\LolAi.Windows.exe      # (or dotnet run --project src/LolAi.Windows) starts the overlay automatically
 ```
 
-Or click **开启实时悬浮框** in the app. The overlay uses the analysis provider selected in the app: 演示 (rules, free), or OpenAI with your key plus the consent checkbox.
+The overlay uses OpenAI when `OPENAI_API_KEY` is set (starting the app is the opt-in), otherwise the free rule-based mode. No screenshots are needed; it watches the game window itself.
 
 ## What happens during a game
 

@@ -2,16 +2,19 @@
 
 Local-first Windows companion for League of Legends ARAM Mayhem (NA, Simplified Chinese client text). **Live overlay:** during an ARAM Mayhem game, the top-right overlay recognizes augment cards and recommends one, based on your champion, both teams, items, stats and the augments you already have. An offline screenshot workflow is also included. It never reads game memory or controls the game.
 
-## Quick start (Windows 11, .NET 10 SDK)
+## Quick start (Windows 11)
 
 ```powershell
-dotnet run --project src/LolAi.Windows -- --live     # app + live overlay (borderless/windowed game)
-dotnet run --project src/LolAi.Windows               # app only
+publish\LolAi.Windows.exe                  # or: dotnet run --project src/LolAi.Windows
 ```
 
-Live overlay ([docs/LIVE_OVERLAY.md](docs/LIVE_OVERLAY.md)): when the augment cards appear, it shows **推荐** with short reasons at the top-right of the game, plus **出装建议** (next 3 items). Press **Alt+Shift+1/2/3** to record the card you took, Alt+Shift+I to refresh items, and Alt+Shift+F10 to close the overlay.
+One command: the small **LOL-AI 海克斯助手** window opens, loads data and starts the live overlay automatically, using OpenAI when `OPENAI_API_KEY` is set and the free rule-based mode otherwise. Then play Mayhem in borderless mode. It watches the game window by itself: when augment cards appear, the top-right overlay shows **推荐** with short reasons and **出装建议** (next 3 items). You never need to take screenshots.
 
-No SDK needed: `powershell -ExecutionPolicy Bypass -File scripts\publish.ps1` builds a self-contained `publish\LolAi.Windows.exe` and prints its SHA-256. To get real AI picks, select OpenAI and tick consent in the app first; otherwise the free rule-based demo ranks the cards.
+Hotkeys: **Alt+Shift+1/2/3** record the card you took (the game doesn't expose your pick) · Alt+Shift+I refresh items · Alt+Shift+S optionally save a frame for calibration · Alt+Shift+F10 close the overlay. See [docs/LIVE_OVERLAY.md](docs/LIVE_OVERLAY.md).
+
+`powershell -ExecutionPolicy Bypass -File scripts\publish.ps1` rebuilds the self-contained `publish\LolAi.Windows.exe` (no SDK needed to run it).
+
+Advanced: `--offline` opens the screenshot analysis window described below.
 
 The offline window:
 

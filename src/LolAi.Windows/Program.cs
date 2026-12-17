@@ -39,9 +39,9 @@ public static class Program
             fake.Loaded += (_, _) => timer.Start();
             return app.Run(fake);
         }
-        // Default: offline analysis window. --overlay: the separate static demo overlay only.
-        // --live: open the analysis window and start the live overlay immediately.
-        Window main = args.Contains("--overlay") ? new Overlay() : new AnalysisWindow { StartLiveOnLoad = args.Contains("--live") };
+        // Default: live helper (starts the overlay automatically). --offline: screenshot analysis UI.
+        // --overlay: the old static demo overlay.
+        Window main = args.Contains("--overlay") ? new Overlay() : args.Contains("--offline") ? new AnalysisWindow() : new LiveWindow();
         return app.Run(main);
     }
 }

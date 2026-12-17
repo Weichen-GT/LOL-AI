@@ -71,15 +71,12 @@ internal sealed class AnalysisWindow : Window
     // Live overlay
     readonly Button liveButton = new() { Content = "开启实时悬浮框", FontWeight = FontWeights.Bold };
     readonly TextBlock liveInfo = new() { Foreground = Muted, TextWrapping = TextWrapping.Wrap };
-    LiveOverlay? liveOverlay;
-    LiveController? live;
-    LiveWindowSource? liveSource;
-    CancellationTokenSource? liveCts;
+    LiveHost? live;
     public bool StartLiveOnLoad { get; init; }
 
     public AnalysisWindow(bool autoInitialize = true)
     {
-        Title = "LOL-AI · 海克斯大乱斗离线分析";
+        Title = "LOL-AI · 截图离线分析（高级）";
         Width = 1400;
         Height = 900;
         MinWidth = 1000;
@@ -92,9 +89,7 @@ internal sealed class AnalysisWindow : Window
         if (autoInitialize) Loaded += async (_, _) => await InitializeAsync();
         Closed += (_, _) =>
         {
-            liveCts?.Cancel();
-            try { liveOverlay?.Close(); } catch (InvalidOperationException) { }
-            liveSource?.Dispose();
+            live?.Stop();
             life.Cancel();
             recognizeCts?.Cancel();
             analyzeCts?.Cancel();
@@ -770,9 +765,7 @@ internal sealed class AnalysisWindow : Window
 
     void ToggleLive()
     {
-        if (live is not null) { StopLive("实时悬浮框已关闭。"); return; }
-        if (services.Catalog is not { } catalog) { liveInfo.Text = "资料未就绪。"; return; }
-        if (services.Recognizer is not { } recognizer) { liveInfo.Text = "OCR 不可用：" + services.RecognizerError; return; }
+        if (live is not null) { live.Stop(); return; }
         AugmentAnalyzer analyzer;
         ItemAdvisor itemAdvisor;
         if (useOpenAi.IsChecked == true)
@@ -786,89 +779,20 @@ internal sealed class AnalysisWindow : Window
             analyzer = services.DemoAnalyzer;
             itemAdvisor = services.DemoItems;
         }
-
-        liveOverlay = new LiveOverlay(async id => services.Catalog?.Get(id) is { } e ? await services.AugmentIconAsync(e, life.Token) : null,
-            id => services.ItemIconAsync(id, life.Token));
-        liveOverlay.EnsureCreated();
-        var overlayHandle = liveOverlay.Handle;
-        var client = LiveClient.FromEnvironment();
-        liveSource = new LiveWindowSource(client, () => overlayHandle);
-        var view = new MirrorView(liveOverlay, state => Dispatcher.BeginInvoke(() =>
+        try { live = new LiveHost(services, analyzer, itemAdvisor, life.Token); }
+        catch (InvalidOperationException e) { liveInfo.Text = e.Message; liveInfo.Foreground = Warn; return; }
+        live.Status += text => Dispatcher.BeginInvoke(() => { liveInfo.Text = text; liveInfo.Foreground = Ink; });
+        live.Message += text => Dispatcher.BeginInvoke(() => liveInfo.Text = text);
+        live.Stopped += () => Dispatcher.BeginInvoke(() =>
         {
-            liveInfo.Text = $"{state.Header} · {state.Status}" + (liveSource?.LastError is { } err ? "\n" + err : "") +
-                (state.Recommendation is null ? "" : $"\n推荐：{state.Recommendation}") + $"\nTLS：{client.Mode}";
-            liveInfo.Foreground = Ink;
-        }));
-        live = new LiveController(liveSource, view, recognizer, catalog, analyzer, services.ChampionsLoaded ? services.DataDragon : null,
-            services.Preferences, services.AugmentIconPixelsAsync, new LiveOptions(), itemAdvisor);
-        liveOverlay.PickRequested += index =>
-        {
-            if (live?.ConfirmChoice(index) != true) liveInfo.Text = $"无法记录第 {index} 张（当前没有打开的选项）。";
-        };
-        liveOverlay.SaveFrameRequested += SaveLiveFrame;
-        liveOverlay.ItemsRequested += () => live?.RequestItems(liveCts?.Token ?? default);
-        liveOverlay.Closed += (_, _) => { if (live is not null) StopLive("悬浮框已关闭（Alt+Shift+F10）。"); };
-        liveCts = CancellationTokenSource.CreateLinkedTokenSource(life.Token);
-        _ = live.RunAsync(liveCts.Token);
+            live = null;
+            liveButton.Content = "开启实时悬浮框";
+            liveInfo.Text = "实时悬浮框已关闭。";
+            liveInfo.Foreground = Muted;
+        });
         liveButton.Content = "关闭实时悬浮框";
-        liveInfo.Text = $"实时悬浮框已开启（{analyzer.Provider.Name}）。进入海克斯大乱斗对局（无边框/窗口模式）后，选牌时右上角会显示推荐。";
+        liveInfo.Text = $"实时悬浮框已开启（{analyzer.Provider.Name}）。";
         liveInfo.Foreground = Good;
-    }
-
-    void StopLive(string message)
-    {
-        liveCts?.Cancel();
-        live = null;
-        var overlay = liveOverlay;
-        liveOverlay = null;
-        if (overlay is { IsLoaded: true } || overlay?.Handle != IntPtr.Zero) try { overlay?.Close(); } catch (InvalidOperationException) { }
-        liveSource?.Dispose();
-        liveSource = null;
-        liveButton.Content = "开启实时悬浮框";
-        liveInfo.Text = message;
-        liveInfo.Foreground = Muted;
-    }
-
-    // Alt+Shift+S: save the last captured game frame locally (for calibration); never uploaded.
-    void SaveLiveFrame()
-    {
-        if (live?.LastFrame is not { } frame) { liveInfo.Text = "还没有可保存的游戏画面。"; return; }
-        try
-        {
-            var dir = System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyPictures), "LolAi");
-            Directory.CreateDirectory(dir);
-            var path = System.IO.Path.Combine(dir, $"frame-{DateTime.Now:yyyyMMdd-HHmmss}.png");
-            var p = frame.Pixels;
-            var bitmap = BitmapSource.Create(p.Width, p.Height, 96, 96, PixelFormats.Bgra32, null, p.Bgra, p.Width * 4);
-            var encoder = new PngBitmapEncoder();
-            encoder.Frames.Add(BitmapFrame.Create(bitmap));
-            using (var file = File.Create(path)) encoder.Save(file);
-            liveInfo.Text = "已保存游戏画面：" + path;
-        }
-        catch (Exception e) { liveInfo.Text = "保存失败：" + e.Message; }
-    }
-
-    sealed class MirrorView(ILiveView overlay, Action<LiveViewState> mirror) : ILiveView
-    {
-        // Local diagnostics only (status text; no player names or images), capped at 1 MB.
-        static readonly string LogPath = System.IO.Path.Combine(CatalogStore.DefaultRoot, "live.log");
-        string? lastLine;
-
-        public void Update(LiveViewState state)
-        {
-            overlay.Update(state);
-            mirror(state);
-            var line = $"visible={state.Visible} rect={state.GameRect} round={state.Round} cards={string.Join(",", state.Cards.Select(c => c.Id))} " +
-                $"rec={state.Recommendation} items={string.Join(",", (state.Items ?? []).Select(i => i.Id))} status={state.Status} {state.ItemStatus}";
-            if (line == lastLine) return;
-            lastLine = line;
-            try
-            {
-                if (File.Exists(LogPath) && new FileInfo(LogPath).Length > 1_000_000) File.Delete(LogPath);
-                File.AppendAllText(LogPath, $"{DateTime.Now:HH:mm:ss} {line}{Environment.NewLine}");
-            }
-            catch (IOException) { }
-        }
     }
 
     // ---------- Smoke test (no dialogs, no network AI) ----------
