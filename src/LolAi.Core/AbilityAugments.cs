@@ -1,6 +1,7 @@
 namespace LolAi.Core;
 
-public sealed record ChampionAbility(string Slot, string Name);
+// Slot: P (passive), Q, W, E or R. Description: plain Data Dragon text (client locale).
+public sealed record ChampionAbility(string Slot, string Name, string Description = "");
 
 // "Ability augments" (IsAbilityAugment in kiwi.bin.json) act on one champion ability that the game picks
 // at runtime: the text template is {{SpellName}}, which the catalog renders as "某技能". There is no
@@ -59,9 +60,10 @@ public static class AbilityAugments
 
     public static ChampionAbility? Resolve(AugmentEntry a, string? cardText, IReadOnlyList<ChampionAbility> abilities)
     {
-        if (!NeedsSlot(a) || abilities.Count == 0) return null;
-        if (FixedSlot(a.Id) is { } slot) return abilities.FirstOrDefault(x => x.Slot == slot);
-        return FromCardText(cardText, abilities);
+        var spells = abilities.Where(x => x.Slot != "P").ToArray();   // ability augments target Q/W/E/R
+        if (!NeedsSlot(a) || spells.Length == 0) return null;
+        if (FixedSlot(a.Id) is { } slot) return spells.FirstOrDefault(x => x.Slot == slot);
+        return FromCardText(cardText, spells);
     }
 
     public static string Describe(ChampionAbility a) => a.Slot == "R" ? $"终极技能（R「{a.Name}」）" : $"{a.Slot}技能「{a.Name}」";

@@ -12,21 +12,21 @@ if (options is null)
 }
 
 var catalog = AugmentCatalog.Parse(File.ReadAllText("config/catalog-excerpts/kiwi-16.24-zh_my-excerpt.json"));
+catalog.UltimateTags = UltimateTags.Load("config/augment-ultimate.json", catalog, []);
+using var ddClient = SafeDownloader.CreateClient();
+var ddDownloader = new SafeDownloader(ddClient);
+var dataDragon = new DataDragon(ddDownloader, CatalogStore.DefaultRoot);
+await dataDragon.LoadAsync(await new CatalogStore(ddDownloader, CatalogStore.DefaultRoot).GetRealmVersionAsync(CancellationToken.None), CancellationToken.None);
 
 if (args.Contains("--items"))
 {
     // One billable item request: real Data Dragon items, SYNTHETIC Ashe game (allies/enemies/items invented).
-    using var ddHttp = SafeDownloader.CreateClient();
-    var downloader = new SafeDownloader(ddHttp);
-    var realm = await new CatalogStore(downloader, CatalogStore.DefaultRoot).GetRealmVersionAsync(CancellationToken.None);
-    var dd = new DataDragon(downloader, CatalogStore.DefaultRoot);
-    await dd.LoadAsync(realm, CancellationToken.None);
+    var dd = dataDragon;
     TeamMember M(string key) => new(key, dd.FindChampion(key)?.Tags ?? []);
     var ashe = dd.FindChampion("Ashe")!;
-    var augment = catalog.Get("ARAM_UltimateRevolution")!;
     var itemContext = ItemAdvisor.BuildContext(catalog.Data.Patch, new ChampionFact("Ashe", ashe.Name, await dd.UltimateAsync("Ashe", CancellationToken.None)),
         ashe.Tags, 9, null, [M("Sivir"), M("Karthus")], [M("Brand"), M("Lux"), M("Malphite"), M("Zed")], [dd.Item(3006)],
-        [new AugmentFact(augment.Id, augment.Name(catalog.Data.PrimaryLocale), augment.Rarity.ToString(), augment.Description, true)],
+        [AbilityAugments.Fact(catalog, "ARAM_StuckInHereWithMe", null)],
         Preferences.Load("config/champion-preferences.json").First(p => p.ChampionKey == "Ashe"), dd.CompletedItems);
     using var itemHttp = OpenAiResponsesProvider.CreateClient();
     var advisor = new ItemAdvisor(new OpenAiResponsesProvider(itemHttp, options));
@@ -41,8 +41,9 @@ var session = new AugmentSession(catalog.Version, "Ashe", true);
 session.ConfirmManual(1, "ARAM_escAPADe");
 session.ObserveOptions(2, ["ARAM_UltimateRevolution", "ARAM_StuckInHereWithMe", "ARAM_CelestialBody"]);
 var preference = Preferences.Load("config/champion-preferences.json").First(p => p.ChampionKey == "Ashe");
-var context = AnalysisContext.Build(catalog, session.Snapshot(), new("Ashe", "艾希", null), 7, [], [], [], preference,
-    "合成测试场景，非真实对局");
+var context = AnalysisContext.Build(catalog, session.Snapshot(),
+    new("Ashe", "艾希", await dataDragon.UltimateAsync("Ashe", CancellationToken.None), await dataDragon.AbilitiesAsync("Ashe", CancellationToken.None)),
+    7, [], ["Brand", "Zed"], [], preference, "合成测试场景，非真实对局");
 
 using var http = OpenAiResponsesProvider.CreateClient();
 var analyzer = new AugmentAnalyzer(new OpenAiResponsesProvider(http, options), AnalyzerOptions.FromEnvironment());

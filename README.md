@@ -31,7 +31,13 @@ The model then picks 3 candidates in order with a short reason each.
 
 **Ultimate-priority champions** (Ashe, Teemo, Caitlyn, Jinx, Karthus, Blitzcrank; `config/champion-preferences.json`): by owner decision, ultimate frequency comes first and the enemy composition is ignored for both augments and items. Augments that raise ultimate frequency rank first (by size of gain), then ones that strengthen the ultimate, then unrelated ones; anything that blocks the ultimate is last. For items, `UltimatePlanner` builds up to 3 full-build routes from the role-fitting ultimate core (ultimate haste, refunds, cast triggers), high-haste filler and haste boots, never mixing damage types, with a projected rank-3 ultimate cooldown from items only. Example: `dotnet run --project src/LolAi.Probe -- --items Ashe`.
 
-**Limitations:** only the ultimate (not the full kit) is described to the model, so champion-specific augment synergies with other abilities are judged with less information; reasoning is mechanical, not based on real match outcomes; the item rules are coarse (enemy type from the first role tag only, simple keyword matching); Mayhem-only item variants are excluded; real-game quality of the reasons is not yet verified.
+**Augment knowledge** (all 239 augments reviewed for 16.24):
+- *Ability augments* (36, shown as 某技能 in the data) act on one ability the game picks per champion. The live overlay reads the card's description and matches the champion's Q/W/E/R names, so the model sees e.g. "终极技能（R「魔法水晶箭」）"; unresolved stays marked unknown.
+- *Ultimate classification* (`config/augment-ultimate.json`): which augments raise ultimate frequency, strengthen it, exclude it or block it. Numbers are checked against the loaded patch text.
+- *Item links* (`config/augment-items.json`): quest and upgrade augments name their items; those items are recommended first and quest items are built into every plan.
+- The model also gets the champion's passive and Q/W/E/R descriptions.
+
+**Limitations:** reasoning is mechanical, not based on real match outcomes; the item rules are coarse (enemy type from the first role tag only, simple keyword matching); Mayhem-only item variants are excluded; real-game quality of the reasons is not yet verified.
 
 ## Offline screenshot analysis
 
@@ -60,7 +66,7 @@ dotnet run --project src/LolAi.AiProbe                                          
 ## Tests
 
 ```powershell
-dotnet run --project src/LolAi.Tests              # 57 unit/integration/synthetic-OCR/live/item tests; fake providers, no network
+dotnet run --project src/LolAi.Tests              # 61 unit/integration/synthetic-OCR/live/item tests; fake providers, no network
 dotnet run --project src/LolAi.Probe -- --self-test
 dotnet run --project src/LolAi.OcrProbe -- --self-test
 dotnet build src/LolAi.Windows -c Release; src\LolAi.Windows\bin\Release\net10.0-windows10.0.19041.0\LolAi.Windows.exe --smoke-test smoke.png

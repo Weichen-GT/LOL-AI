@@ -113,6 +113,10 @@ internal static class AnalysisTests
             T.Equal("使用其它技能会重置终极技能（R「魔法水晶箭」）的冷却时间。", AbilityAugments.Fact(cat, "Overloaded", slots).Effect, "resolved for the prompt");
             T.Equal(UltimateRelation.Affects, EffectText.Ultimate(AbilityAugments.Fact(cat, "Overloaded", slots).Effect), "resolved R reads as ultimate-related");
             T.Check(AbilityAugments.Fact(cat, "Overloaded", null).Effect.Contains("某技能"), "unresolved stays 某技能");
+            var kitFact = new ChampionFact("Ashe", "艾希", null, [new("P", "冰霜射击", "普攻造成缓速。"), .. ashe.Select(x => x with { Description = new string('长', 100) })]);
+            var lines = kitFact.KitLines()!;
+            T.Check(lines[0] == "被动「冰霜射击」：普攻造成缓速。" && lines[4].StartsWith("R「魔法水晶箭」") && lines[4].EndsWith("…") && lines[4].Length < 90, string.Join(" | ", lines));
+            T.Equal("R", AbilityAugments.Resolve(overloaded, "重置冰霜射击和魔法水晶箭", kitFact.Kit!)?.Slot, "passive never chosen as the target ability");
         });
 
         await T.Case("ultimate tags: config verified against catalog text, ranks, labels, rule ranking", async () =>

@@ -603,13 +603,14 @@ internal sealed class AnalysisWindow : Window
             .Select(x => services.ChampionsLoaded ? services.DataDragon.FindChampion(x.Trim())?.Key ?? x.Trim() : x.Trim())];
         try
         {
-            return AnalysisContext.Build(c, snap, new ChampionFact(key, champ?.Name, ultimate), lvl, Champs(allies), Champs(enemies), itemRefs, pref, notes.Text,
+            return AnalysisContext.Build(c, snap, new ChampionFact(key, champ?.Name, ultimate, kit), lvl, Champs(allies), Champs(enemies), itemRefs, pref, notes.Text,
                 importedStats, importedUltimateRank);
         }
         catch (Exception e) when (e is InvalidOperationException or ArgumentException) { error = e.Message; return null; }
     }
 
     UltimateInfo? ultimate;
+    ChampionAbility[]? kit;
     string? ultimateFor;
 
     async Task EnsureUltimateAsync()
@@ -618,6 +619,8 @@ internal sealed class AnalysisWindow : Window
         ultimateFor = session.ChampionKey;
         try { ultimate = await services.DataDragon.UltimateAsync(session.ChampionKey, life.Token); }
         catch (Exception) when (!life.IsCancellationRequested) { ultimate = null; }
+        try { kit = await services.DataDragon.AbilitiesAsync(session.ChampionKey, life.Token); }
+        catch (Exception) when (!life.IsCancellationRequested) { kit = null; }
     }
 
     async void PreviewContext()

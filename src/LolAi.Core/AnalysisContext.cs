@@ -32,7 +32,14 @@ public static class Preferences
 // Ultimate: relation to the ultimate (config/augment-ultimate.json), with verified flat haste for projections.
 public sealed record AugmentFact(string Id, string Name, string Rarity, string Effect, bool EffectComplete, int? Round = null,
     string? Ultimate = null, int UltimateHaste = 0, int AbilityHaste = 0);
-public sealed record ChampionFact(string Key, string? Name, UltimateInfo? Ultimate);
+// Kit: passive and Q/W/E/R with short descriptions, so champion-specific augment synergies can be judged.
+public sealed record ChampionFact(string Key, string? Name, UltimateInfo? Ultimate, ChampionAbility[]? Kit = null)
+{
+    public const int KitDescriptionLength = 70;
+    public string[]? KitLines() => Kit is { Length: > 0 } k
+        ? [.. k.Select(a => $"{(a.Slot == "P" ? "被动" : a.Slot)}「{a.Name}」：{(a.Description.Length > KitDescriptionLength ? a.Description[..KitDescriptionLength] + "…" : a.Description)}")]
+        : null;
+}
 
 // Immutable, de-identified offline analysis input. Contains no player names, Riot IDs or images.
 public sealed record AnalysisContext(
@@ -72,7 +79,7 @@ public sealed record AnalysisContext(
         catalog = CatalogVersion,
         mode = Mode,
         round = Round,
-        champion = new { key = Champion.Key, name = Champion.Name,
+        champion = new { key = Champion.Key, name = Champion.Name, kit = Champion.KitLines(),
             ultimate = Champion.Ultimate is { } u ? new
             {
                 name = u.Name, cooldown = u.MaxCharges is null ? u.Cooldown : null, maxCharges = u.MaxCharges,

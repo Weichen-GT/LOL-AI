@@ -110,16 +110,21 @@ public sealed partial class DataDragon(SafeDownloader downloader, string root)
 
     public ItemRef Item(int id) => items.TryGetValue(id, out var name) ? new(id, name, true) : new(id, null, false);
 
-    // Q/W/E/R names (client locale) from the champion detail file, used to resolve ability augments.
+    // Passive and Q/W/E/R (client locale) from the champion detail file: names resolve ability augments,
+    // descriptions give the analyzer the champion's kit.
     public async Task<ChampionAbility[]> AbilitiesAsync(string championKey, CancellationToken ct)
     {
         if (!champions.ContainsKey(championKey) || !KeyPattern().IsMatch(championKey)) return [];
         using var doc = JsonDocument.Parse(await downloader.GetCachedAsync(
             new(Cdn($"data/{Locale}/champion/{championKey}.json")), CachePath($"champion-{championKey}.json"), 1 << 22, ct));
-        var spells = doc.RootElement.GetProperty("data").GetProperty(championKey).GetProperty("spells");
+        var champ = doc.RootElement.GetProperty("data").GetProperty(championKey);
+        static string Text(JsonElement e, string p) => e.TryGetProperty(p, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() ?? "" : "";
+        string Plain(string html) => Spaces().Replace(HtmlTag().Replace(BreakTag().Replace(html, " "), ""), " ").Trim();
+        var list = new List<ChampionAbility>();
+        if (champ.TryGetProperty("passive", out var passive)) list.Add(new("P", Text(passive, "name"), Plain(Text(passive, "description"))));
         string[] slots = ["Q", "W", "E", "R"];
-        return [.. spells.EnumerateArray().Take(4).Select((s, n) => new ChampionAbility(slots[n], s.TryGetProperty("name", out var nm) ? nm.GetString() ?? "" : ""))
-            .Where(a => a.Name.Length > 0)];
+        list.AddRange(champ.GetProperty("spells").EnumerateArray().Take(4).Select((s, n) => new ChampionAbility(slots[n], Text(s, "name"), Plain(Text(s, "description")))));
+        return [.. list.Where(a => a.Name.Length > 0)];
     }
 
     public async Task<UltimateInfo?> UltimateAsync(string championKey, CancellationToken ct)

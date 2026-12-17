@@ -263,7 +263,12 @@ public sealed class LiveController(ILiveSource source, ILiveView view, Screensho
         var champ = dataDragon?.FindChampion(key);
         var pref = preferences.FirstOrDefault(p => p.ChampionKey.Equals(key, StringComparison.OrdinalIgnoreCase));
         var items = self.ItemIds.Select(id => dataDragon?.Item(id) ?? new ItemRef(id, null, false));
-        return AnalysisContext.Build(catalog, session.Snapshot(), new ChampionFact(key, champ?.Name, ult), g.SelfLevel is >= 1 and <= 30 ? g.SelfLevel : null,
+        if (!abilities.TryGetValue(key, out var kit) && dataDragon is not null)
+        {
+            try { kit = await dataDragon.AbilitiesAsync(key, ct); } catch (Exception) when (!ct.IsCancellationRequested) { kit = []; }
+            abilities[key] = kit;
+        }
+        return AnalysisContext.Build(catalog, session.Snapshot(), new ChampionFact(key, champ?.Name, ult, kit), g.SelfLevel is >= 1 and <= 30 ? g.SelfLevel : null,
             g.Allies.Select(p => p.ChampionKey), g.Enemies.Select(p => p.ChampionKey), items, pref, null, g.SelfStats,
             g.UltimateRank is >= 0 and <= 3 ? g.UltimateRank : null, abilitySlots);
     }

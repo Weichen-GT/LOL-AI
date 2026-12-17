@@ -84,6 +84,9 @@ if (args.Length == 2 && args[0] == "--items")
     Console.WriteLine($"{realm} {champ.Key} ({string.Join("/", champ.Tags)}) preference={pref?.PreferredPlaystyle ?? "none"}");
     foreach (var (item, score, why) in scored.Take(8))
         Console.WriteLine($"  {score,5:0.0}  {item.Name} ({item.Id})  [{string.Join(",", why)}]{(item.Ultimate is null ? "" : "  ult: " + item.Ultimate)}");
+    var kitFact = new ChampionFact(champ.Key, champ.Name, null, await dd.AbilitiesAsync(champ.Key, CancellationToken.None));
+    foreach (var line in kitFact.KitLines() ?? []) Console.WriteLine("  kit: " + line);
+    Console.WriteLine($"  kit prompt size: {string.Concat(kitFact.KitLines() ?? []).Length} chars");
     if (Preferences.UltimatePriority(pref))
     {
         var fact = new ChampionFact(champ.Key, champ.Name, await dd.UltimateAsync(champ.Key, CancellationToken.None));
