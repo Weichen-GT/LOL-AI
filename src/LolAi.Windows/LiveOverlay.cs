@@ -44,7 +44,7 @@ internal sealed class LiveOverlay : Window, ILiveView
         this.icon = icon;
         this.itemIcon = itemIcon;
         Title = "LOL-AI 实时悬浮框";
-        Width = 380;
+        Width = 330;
         SizeToContent = SizeToContent.Height;
         WindowStyle = WindowStyle.None;
         ResizeMode = ResizeMode.NoResize;
@@ -172,59 +172,50 @@ internal sealed class LiveOverlay : Window, ILiveView
         SetWindowPos(Handle, new IntPtr(-1) /* HWND_TOPMOST */, x, y, 0, 0, 0x0001 | 0x0010 /* NOSIZE | NOACTIVATE */);
     }
 
+    // Glanceable layout (owner: "游戏当中没时间读"): the pick with its icon, one short reason, the other
+    // cards on one line, items as one row of icons. Hotkeys are documented, not shown.
     void Render(LiveViewState s)
     {
         content.Children.Clear();
-        content.Children.Add(Text(s.Header, 14, Brushes.Wheat, bold: true));
-        content.Children.Add(Text(s.Busy ? s.Status + " ⏳" : s.Status, 12, Muted));
-        if (s.Recommendation is not null)
+        var top = s.Cards.FirstOrDefault(c => c.Rank == 1);
+        if (s.Recommendation is not null && top is not null)
         {
-            content.Children.Add(Text("推荐：" + s.Recommendation, 17, Gold, bold: true, top: 6));
-            if (!string.IsNullOrWhiteSpace(s.Basis)) content.Children.Add(Text(s.Basis!, 12, Ink));
-        }
-        for (var i = 0; i < s.Cards.Length; i++)
-        {
-            var c = s.Cards[i];
-            var row = new DockPanel { Margin = new Thickness(0, 6, 0, 0) };
-            var image = new Image { Width = 30, Height = 30, Margin = new Thickness(0, 0, 8, 0), VerticalAlignment = VerticalAlignment.Top };
+            var row = new DockPanel();
+            var image = new Image { Width = 40, Height = 40, Margin = new Thickness(0, 0, 10, 0), VerticalAlignment = VerticalAlignment.Center };
             DockPanel.SetDock(image, Dock.Left);
             row.Children.Add(image);
-            _ = LoadIconAsync(image, c.Id);
-            var text = new StackPanel();
-            var rarity = c.Rarity switch { AugmentRarity.Silver => "银", AugmentRarity.Gold => "金", AugmentRarity.Prismatic => "彩", _ => "?" };
-            text.Children.Add(Text($"{i + 1}. {c.Name} · {rarity}" + (c.Rank is int rank ? $"  #{rank}" : ""), 13,
-                c.Rank == 1 ? Gold : Ink, bold: c.Rank == 1));
-            // Keep the overlay glanceable: one clipped line each for synergy (most decision-relevant) and trade-off.
-            if (!string.IsNullOrWhiteSpace(c.Synergies)) text.Children.Add(Text(Short(c.Synergies!), 11.5, Muted));
-            else if (!string.IsNullOrWhiteSpace(c.Strengths)) text.Children.Add(Text(Short(c.Strengths!), 11.5, Muted));
-            if (!string.IsNullOrWhiteSpace(c.Tradeoffs) && !c.Tradeoffs!.StartsWith("演示模式")) text.Children.Add(Text("取舍：" + Short(c.Tradeoffs), 11.5, Muted));
+            _ = LoadIconAsync(image, top.Id);
+            var text = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
+            text.Children.Add(Text("选 " + s.Recommendation + (s.Busy ? " ⏳" : ""), 20, Gold, bold: true, top: 0));
+            if (!string.IsNullOrWhiteSpace(s.Basis)) text.Children.Add(Text(Clip(s.Basis!, 24), 13, Ink));
             row.Children.Add(text);
             content.Children.Add(row);
+            var others = s.Cards.Where(c => c != top).OrderBy(c => c.Rank ?? 99).Select(c => c.Name).ToArray();
+            if (others.Length > 0) content.Children.Add(Text("其次 " + string.Join(" › ", others), 11.5, Muted, top: 4));
         }
-        foreach (var w in s.Warnings) content.Children.Add(Text("⚠ " + w, 11.5, Warn));
-        if (s.Items is { Length: > 0 } || s.ItemStatus is not null)
+        else if (s.Cards.Length > 0 || s.Busy)
+            content.Children.Add(Text((s.Busy ? "分析中 ⏳ " : "") + string.Join(" · ", s.Cards.Select(c => c.Name)), 13, Ink, top: 0));
+        if (s.Warnings.FirstOrDefault() is { } w) content.Children.Add(Text("⚠ " + Clip(w, 24), 11.5, Warn));
+        if (s.Items is { Length: > 0 } items)
         {
-            content.Children.Add(Text("出装建议", 13, Brushes.Wheat, bold: true, top: 8));
-            if (s.ItemStatus is not null) content.Children.Add(Text(s.ItemStatus, 11.5, Muted));
+            var bar = new WrapPanel { Margin = new Thickness(0, s.Recommendation is null ? 0 : 8, 0, 0) };
+            bar.Children.Add(Text("出装", 12, Brushes.Wheat, bold: true, top: 4));
             var rank = 0;
-            foreach (var item in s.Items ?? [])
+            foreach (var item in items)
             {
-                var row = new DockPanel { Margin = new Thickness(0, 4, 0, 0) };
-                var image = new Image { Width = 26, Height = 26, Margin = new Thickness(0, 0, 8, 0), VerticalAlignment = VerticalAlignment.Top };
-                DockPanel.SetDock(image, Dock.Left);
-                row.Children.Add(image);
+                var cell = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(8, 0, 0, 0) };
+                var image = new Image { Width = 24, Height = 24, Margin = new Thickness(0, 0, 4, 0) };
+                cell.Children.Add(image);
                 _ = LoadItemIconAsync(image, item.Id);
-                var text = new StackPanel();
-                text.Children.Add(Text($"{++rank}. {item.Name}", 12.5, rank == 1 ? Gold : Ink, bold: rank == 1));
-                text.Children.Add(Text(Short(item.Reason), 11.5, Muted));
-                row.Children.Add(text);
-                content.Children.Add(row);
+                cell.Children.Add(Text(item.Name, 12, ++rank == 1 ? Gold : Ink, bold: rank == 1, top: 3));
+                bar.Children.Add(cell);
             }
+            content.Children.Add(bar);
         }
-        content.Children.Add(Text(s.Round is not null
-            ? s.Cards.Length == 4 ? "Alt+Shift+1/2/3/4 记录所选 · I 刷新出装 · H 隐藏 · S 存截图 · F10 关闭" : "Alt+Shift+1/2/3 记录所选 · I 刷新出装 · H 隐藏 · S 存截图 · F10 关闭"
-            : "Alt+Shift+I 刷新出装 · H 隐藏 · F10 关闭", 10.5, Muted, top: 6));
+        if (content.Children.Count == 0) content.Children.Add(Text(s.Busy ? s.Status + " ⏳" : s.Header, 12, Muted, top: 0));
     }
+
+    static string Clip(string s, int max) => s.Length <= max ? s : s[..max] + "…";
 
     async Task LoadItemIconAsync(Image image, int id)
     {

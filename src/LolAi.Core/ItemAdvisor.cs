@@ -60,7 +60,7 @@ public sealed record ItemOutcome(bool Ok, ItemAdvice? Advice, string Message, Ai
 // augments, preference) keeps the prompt small; the provider ranks and explains 3 picks.
 public sealed class ItemAdvisor(IAiProvider provider, int maxCallsPerSession = 8)
 {
-    public const string PromptVersion = "items-v3";
+    public const string PromptVersion = "items-v4";
     public const int Picks = 3, MaxCandidates = 15;
     readonly Dictionary<string, ItemAdvice> cache = new();
     public int CallsThisSession { get; private set; }
@@ -73,7 +73,7 @@ public sealed class ItemAdvisor(IAiProvider provider, int maxCallsPerSession = 8
         "从 candidates 中按优先顺序选出接下来最值得购买的 3 件装备（id 必须来自 candidates，不可重复）。" +
         "candidates 的 ultimate 字段是与终极技能相关的被动（如终极技能加速、返还大招冷却），对偏好大招频率的英雄尤其重要。" +
         "逐一检查已选海克斯效果与候选装备的具体配合（如海克斯按暴击、攻速、生命值、法强或某种技能放大），有明确配合的装备优先。" +
-        "只使用输入中的装备属性，不编造数值或胜率；reason 用简体中文不超过 40 字，说明与阵容/海克斯/偏好的关系。" +
+        "只使用输入中的装备属性，不编造数值或胜率；reason 用简体中文不超过 12 字，只写关键原因（如“+20大招急速”）。" +
         "basis 一句话总结思路。信息严重不足时 insufficientData=true。" +
         "若输入含 ultimatePlans（玩家决定大招频率优先）：不考虑敌方阵容；3 件推荐依次取自最合适方案中尚未拥有的装备，" +
         "可结合已选海克斯在方案间取舍；basis 说明选了哪套方案及其 projection（只引用输入中的数字）。" +

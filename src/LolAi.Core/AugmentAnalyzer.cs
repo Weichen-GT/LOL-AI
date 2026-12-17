@@ -45,7 +45,7 @@ public sealed record AiPricing(decimal InputPerMillion, decimal CachedInputPerMi
 // identical in-flight requests, enforces a per-session call budget, validates structured output.
 public sealed partial class AugmentAnalyzer(IAiProvider provider, AnalyzerOptions options)
 {
-    public const string PromptVersion = "augment-live-v8";
+    public const string PromptVersion = "augment-live-v9";
     readonly object gate = new();
     readonly Dictionary<string, AnalysisResult> cache = new();
     readonly LinkedList<string> order = new();
@@ -68,11 +68,11 @@ public sealed partial class AugmentAnalyzer(IAiProvider provider, AnalyzerOption
         "效果中的“某技能”表示该海克斯作用于游戏指定的某个技能但未识别出是哪个（可能是终极技能），必须在 uncertainty 中说明；已识别的会写成“Q技能「名称」”或“终极技能（R「名称」）”。" +
         "stats 来自赛后保存的对局数据；ultimateCooldownEstimate 仅按通用技能急速估算，不含终极技能急速、重置与充能。" +
         "history.complete=false 表示前序选择不完整，不要假设未知的选择。区分机制事实与推测。preference 写明玩家偏好及其优先级，按其执行。" +
-        "为每个 options 中的 id 输出一项（不可增删），用简体中文，每个字段不超过 60 字。" +
+        "为每个 options 中的 id 输出一项（不可增删），用简体中文，玩家在对局中只有几秒，文字极简：每个字段不超过 20 字，不写客套与解释性铺垫。" +
         "champion.kit 是英雄被动与 Q/W/E/R 的简述（可能截断），options 的 ultimate 字段是该海克斯与大招的关系（人工分类）。" +
         "combos 是该英雄与当前选项或已选海克斯相关的组合：[大招频率] 为按版本技能数据模拟的上限，[其它玩法] 为网络来源、机制与原文一致的特殊玩法；均含加点与来源级别，相关时在理由中给出加点，并说明不是实战胜率。" +
         "strategy 是玩家的定调规则（前两张海克斯定主线：无限大招 > 特殊玩法 > 常规最优），按它排序；options 的 ultimateProjection 是拿这张牌前后的模拟大招间隔（按当前急速，不含尚未购买的装备），用它判断后期大招牌是值得改道、只作额外收益，还是不值得；与主线互斥的玩法要说明互斥。" +
-        "结合英雄（含大招机制）、等级与属性、阵容、已有海克斯和装备，逐一检查每个选项与该英雄技能和现有装备的具体配合（例如效果按某类伤害、普攻、技能或某种属性放大）；给出 ranking（按 id 由优到劣，须包含全部选项），rankingBasis 用一句话说明首选理由；" +
+        "结合英雄（含大招机制）、等级与属性、阵容、已有海克斯和装备，逐一检查每个选项与该英雄技能和现有装备的具体配合（例如效果按某类伤害、普攻、技能或某种属性放大）；给出 ranking（按 id 由优到劣，须包含全部选项），rankingBasis 不超过 20 字、直接给结论（如“大招3秒一次，E点4级”），相关时含加点；" +
         "只有信息严重不足以比较时，ranking 才为空数组且 insufficientData=true。";
 
     public static JsonObject Schema()
