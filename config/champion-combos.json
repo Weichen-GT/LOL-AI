@@ -2,74 +2,351 @@
   "schemaVersion": 1,
   "method": "16.24 技能数据（CommunityDragon 英雄 bin）+ 海克斯数值（kiwi.bin.json）蒙特卡洛模拟：所有技能好了就放、忽略施法时间/法力/死亡，结果是上限。装备急速按该英雄默认大招出装（AD 约70技能急速+60终极急速；AP 约120+20；坦克约90+30）。命令：dotnet run --project src/LolAi.Probe -c Release -- --ult-combos <英雄>",
   "assumptions": [
-    "大法师返还目标：官方维基只写“随机选另一个技能”；有中文攻略称可能返还到已冷却好的技能（浪费）。两种规则都模拟过：只要“不放的技能不点”，两种规则下结果相同，所以加点按此给出。",
-    "大法师对充能技能（艾希E、女警W、提莫R）按充能恢复时间计算返还，并以返还缩短充能计时。",
+    "大法师返还目标（玩家确认 2026-12-17）：只在正处于冷却的其它技能中随机，已冷却好的技能不会被选中；所以点了但不放的技能不会分走返还。",
+    "充能技能（艾希E、女警W、提莫R）（玩家确认 2026-12-17）：减冷却作用于充能计时；返还量按充能恢复时间计算。",
     "秘术之拳：维基写“普攻命中使你技能的剩余冷却缩短1.25秒”，aramgg 称包含大招；按普攻不间断计算。数据里的 MinCDR 0.5 疑似旧版（按剩余冷却20%、最少0.5秒）遗留。"
   ],
   "entries": [
     {
       "champion": "Ashe",
-      "augments": ["ARAM_Archmage"],
-      "skillPoints": "R3、E4（E四级充能恢复60秒=R三级冷却60秒）、Q随意；W不点",
-      "note": "只循环放R和E：每次放R给E返还18秒，每次放E给R返还18秒。急速达到约233时 0.3×(100+急速)/100≥1，两者近乎无限互刷（模拟约1.5秒一次）。E点满到5级，基础变为50秒，返还不够，同样急速下约2.7秒一次；E只点1级时循环不成立，约8.5秒一次。W一旦进入冷却就会成为返还目标，分走返还。",
+      "augments": [
+        "ARAM_Archmage"
+      ],
+      "skillPoints": "R3、E4（E四级充能恢复60秒=R三级冷却60秒）；Q、W可点，但循环中不放W",
+      "note": "只循环放R和E：每次放R给E返还18秒，每次放E给R返还18秒。急速达到约233时 0.3×(100+急速)/100≥1，两者近乎无限互刷（模拟约1.5秒一次）。E点满到5级，基础变为50秒，返还不够，同样急速下约2.7秒一次；E只点1级时循环不成立，约8.5秒一次。W一旦放了进入冷却，就会成为返还目标，分走返还。",
       "simulated": "急速233：约1.5秒/次；急速150：约5.9秒/次；不放W时急速200约2秒/次",
       "verification": "web+simulated",
-      "sources": ["https://peakbuild.org/aram-mayhem/en/tips", "https://aramgg.com/en/blog/archmage-ashe-ultimate-spam-guide", "https://www.haidoulab.cn/articles/ashe-build"],
-      "conflict": "网上另有“E只点1级返还更多”的说法；按卡面“返还量取决于所施放技能的冷却”，E1只让R多拿返还，R给E的返还却不够E恢复，模拟显示E1明显更差。"
+      "sources": [
+        "https://peakbuild.org/aram-mayhem/en/tips",
+        "https://aramgg.com/en/blog/archmage-ashe-ultimate-spam-guide",
+        "https://www.haidoulab.cn/articles/ashe-build"
+      ],
+      "conflict": "网上另有“E只点1级返还更多”的说法；按卡面“返还量取决于所施放技能的冷却”，E1只让R多拿返还，R给E的返还却不够E恢复，模拟显示E1明显更差。",
+      "kind": "ultimate",
+      "style": "近乎无限大招"
     },
     {
       "champion": "Ashe",
-      "augments": ["ARAM_Archmage", "UltimateAwakening"],
-      "skillPoints": "R3、E2~4；W不点",
+      "augments": [
+        "ARAM_Archmage",
+        "UltimateAwakening"
+      ],
+      "skillPoints": "R3、E2~4；Q、W可点，循环中不放W",
       "note": "终极觉醒在放R后刷新基础技能（含E的两层充能）并给300基础技能急速15秒，E连放两次就给R返还两次。只需装备急速（约70+60）即可约1.6秒一次，再加一个急速海克斯约1.1秒。",
       "simulated": "大法师+终极觉醒（装备急速70/终极60）：约1.6秒/次；再加递归/第二次闪现：约1.1秒/次",
       "verification": "web+simulated",
-      "sources": ["https://aramgg.com/en/blog/archmage-ashe-ultimate-spam-guide"]
+      "sources": [
+        "https://aramgg.com/en/blog/archmage-ashe-ultimate-spam-guide"
+      ],
+      "kind": "ultimate",
+      "style": "近乎无限大招"
     },
     {
       "champion": "Blitzcrank",
-      "augments": ["ARAM_Archmage"],
-      "skillPoints": "R3；Q停在1~3级（基础20~18秒，与R三级20秒接近）；循环中不放的W、E不点",
-      "note": "R三级冷却仅20秒，大法师下所有技能互相返还。急速约210时模拟约0.6秒一次；仅大法师+装备急速90约3.7秒一次。注意主动放R会失去被动电场，直到R冷却结束。",
+      "augments": [
+        "ARAM_Archmage"
+      ],
+      "skillPoints": "R3；Q停在1~3级（基础20~18秒，与R三级20秒接近）；W、E可点满",
+      "note": "R三级冷却仅20秒，大法师下所有技能互相返还。急速约210时模拟约0.6秒一次；仅大法师+装备急速90约3.7秒一次。据网上说法，主动放R后冷却期间没有被动电击（技能简述未写明）。",
       "simulated": "大法师：约3.7秒/次；大法师+递归+无限递归/第二次闪现：约0.6秒/次",
       "verification": "web+simulated",
-      "sources": ["https://arammayhem.com/combo/champion/blitzcrank/"]
+      "sources": [
+        "https://arammayhem.com/combo/champion/blitzcrank/"
+      ],
+      "kind": "ultimate",
+      "style": "近乎无限大招"
     },
     {
       "champion": "Jinx",
-      "augments": ["ARAM_Archmage", "ARAM_MysticPunch"],
+      "augments": [
+        "ARAM_Archmage",
+        "ARAM_MysticPunch"
+      ],
       "skillPoints": "R3、E约4级、W、Q点满；W可以不放",
       "note": "R三级45秒，E最长基础冷却仅24秒，靠互刷不够；秘术之拳每次普攻缩短1.25秒是主力。大法师+秘术之拳+终极觉醒约2.9秒一次，单拿秘术之拳约8.6秒。",
       "simulated": "秘术之拳：约8.6秒/次；大法师：约10.6秒/次；大法师+秘术之拳+终极觉醒：约2.9秒/次",
       "verification": "simulated",
-      "sources": []
+      "sources": [],
+      "kind": "ultimate",
+      "style": "近乎无限大招"
     },
     {
       "champion": "Caitlyn",
-      "augments": ["ARAM_Archmage"],
-      "skillPoints": "R3、W只点1级（充能恢复26秒最长，返还给R最多）；Q、E不点",
+      "augments": [
+        "ARAM_Archmage"
+      ],
+      "skillPoints": "R3、W只点1级（充能恢复26秒最长，返还给R最多）；Q、E可点，但循环中不放",
       "note": "只循环R和W：R给W返还27秒，W给R返还约7.8秒。急速约200时模拟约1.6秒一次；其它技能进入冷却会分走返还。",
       "simulated": "大法师：约17.8秒/次；大法师+递归+第二次闪现：约1.6秒/次",
       "verification": "simulated",
-      "sources": []
+      "sources": [],
+      "kind": "ultimate",
+      "style": "近乎无限大招"
     },
     {
       "champion": "Karthus",
-      "augments": ["ARAM_Archmage", "ARAM_Eureka"],
+      "augments": [
+        "ARAM_Archmage",
+        "ARAM_Eureka"
+      ],
       "skillPoints": "全点满；E开关不参与循环",
       "note": "R三级基础160秒，W仅15秒、Q充能1秒，大法师互刷远远不够，做不到近乎无限大招。最好的组合（大法师+尤里卡+第二次闪现，急速约300）约15.6秒一次；不叠急速只有约67秒。终极变革每75秒多放一次R。",
       "simulated": "无海克斯：约66.8秒/次；大法师：约38.4秒/次；大法师+尤里卡+第二次闪现：约15.6秒/次",
       "verification": "web+simulated",
-      "sources": ["https://arammayhem.com/combo/champion/karthus/"]
+      "sources": [
+        "https://arammayhem.com/combo/champion/karthus/"
+      ],
+      "kind": "ultimate",
+      "style": "近乎无限大招"
     },
     {
       "champion": "Teemo",
-      "augments": ["ARAM_Archmage", "ARAM_Eureka"],
+      "augments": [
+        "ARAM_Archmage",
+        "ARAM_Eureka"
+      ],
       "skillPoints": "全点满",
       "note": "R是充能（三级5层、每层25秒），放R给其它技能返还7.5秒。大法师+尤里卡+秘术之拳约1.4秒一颗蘑菇，大法师+尤里卡+终极觉醒约1.7秒。",
       "simulated": "无海克斯：约10.4秒/层；大法师：约5.1秒/层；大法师+秘术之拳+尤里卡：约1.4秒/层",
       "verification": "web+simulated",
-      "sources": ["https://arammayhem.com/combo/champion/teemo/"]
+      "sources": [
+        "https://arammayhem.com/combo/champion/teemo/"
+      ],
+      "kind": "ultimate",
+      "style": "近乎无限大招"
+    },
+    {
+      "champion": "Teemo",
+      "kind": "alternative",
+      "style": "技能触发毒（虚幻武器）",
+      "augments": [
+        "ARAM_EtherealWeapon"
+      ],
+      "skillPoints": "E优先",
+      "note": "虚幻武器让技能施加命中效果（每个目标1秒冷却），提莫E剧毒射击本身是命中效果：Q和蘑菇伤害都会附带E的毒。走AP。",
+      "simulated": "未模拟（与大招频率无关）",
+      "verification": "web+text",
+      "sources": [
+        "https://arammayhem.com/combo/champion/teemo/",
+        "https://hexdata.com.cn/hero/17-teemo"
+      ]
+    },
+    {
+      "champion": "Teemo",
+      "kind": "alternative",
+      "style": "近乎无限致盲（秘术之拳+卢安娜的飓风）",
+      "augments": [
+        "ARAM_MysticPunch"
+      ],
+      "skillPoints": "Q优先",
+      "note": "每次普攻命中让所有技能冷却缩短1.25秒；卢安娜的飓风多射的箭若也算命中，Q致盲几乎不断。箭矢是否算命中未从数据核实。",
+      "simulated": "未模拟（与大招频率无关）",
+      "verification": "web+text",
+      "sources": [
+        "https://arammayhem.com/combo/champion/teemo/"
+      ]
+    },
+    {
+      "champion": "Teemo",
+      "kind": "alternative",
+      "style": "法强普攻（神射法师）",
+      "augments": [
+        "ARAM_Marksmage"
+      ],
+      "skillPoints": "按常规",
+      "note": "普攻附带75%法强的物理伤害，配合E的命中毒伤，走AP攻速混合装。",
+      "simulated": "未模拟（与大招频率无关）",
+      "verification": "web+text",
+      "sources": [
+        "https://arammayhem.com/combo/champion/teemo/"
+      ]
+    },
+    {
+      "champion": "Blitzcrank",
+      "kind": "alternative",
+      "style": "被动电击触发命中（不放R）",
+      "augments": [
+        "ARAM_EtherealWeapon",
+        "Twinfire"
+      ],
+      "skillPoints": "R3、E优先",
+      "note": "R被动：普攻标记敌人1秒后电击，电击是技能伤害；虚幻武器让它施加命中效果，双生火焰在技能伤害时发射导弹。核心装黄昏与黎明。此玩法不主动放R，与无限大招互斥。",
+      "simulated": "未模拟（与大招频率无关）",
+      "verification": "web+text",
+      "sources": [
+        "https://arammayhem.com/combo/champion/blitzcrank/"
+      ]
+    },
+    {
+      "champion": "Blitzcrank",
+      "kind": "alternative",
+      "style": "频繁击飞（秘术之拳）",
+      "augments": [
+        "ARAM_MysticPunch"
+      ],
+      "skillPoints": "E优先",
+      "note": "E强化下次普攻击飞，每次普攻命中缩短所有技能冷却1.25秒，E几乎一直可用。",
+      "simulated": "未模拟（与大招频率无关）",
+      "verification": "web+text",
+      "sources": [
+        "https://arammayhem.com/combo/champion/blitzcrank/"
+      ]
+    },
+    {
+      "champion": "Karthus",
+      "kind": "alternative",
+      "style": "死后输出（小丑学院）",
+      "augments": [
+        "ARAM_ClownCollege"
+      ],
+      "skillPoints": "按常规",
+      "note": "被动死亡后仍可施法；小丑学院死亡时造成大量真实伤害并恐惧附近敌人。开着E冲进人群，被恐惧的敌人留在E里。",
+      "simulated": "未模拟（与大招频率无关）",
+      "verification": "web+text",
+      "sources": [
+        "https://arammayhem.com/combo/champion/karthus/"
+      ]
+    },
+    {
+      "champion": "Karthus",
+      "kind": "alternative",
+      "style": "Q叠法强转急速（超凡邪恶+尤里卡）",
+      "augments": [
+        "ARAM_PhenomenalEvil",
+        "ARAM_Eureka"
+      ],
+      "skillPoints": "Q优先",
+      "note": "Q每次对英雄造成伤害永久+1法强，尤里卡把30%法强转成技能加速，越打急速越高；可与无限大招路线兼容。",
+      "simulated": "未模拟（与大招频率无关）",
+      "verification": "web+text",
+      "sources": [
+        "https://arammayhem.com/combo/champion/karthus/"
+      ]
+    },
+    {
+      "champion": "Karthus",
+      "kind": "alternative",
+      "style": "安全距离放大（王冠之重+适应）",
+      "augments": [
+        "HeavyIsTheCrown",
+        "ARAM_ADAPt"
+      ],
+      "skillPoints": "按常规",
+      "note": "王冠之重给攻防属性但降移速，适应把额外物理攻击转为法强；适合留在后方放R的法系英雄。",
+      "simulated": "未模拟（与大招频率无关）",
+      "verification": "web+text",
+      "sources": [
+        "https://peakbuild.org/aram-mayhem/en/tips"
+      ]
+    },
+    {
+      "champion": "Caitlyn",
+      "kind": "alternative",
+      "style": "暴击大招（宝石手套+大腕）",
+      "augments": [
+        "ARAM_JeweledGauntlet",
+        "BigShot"
+      ],
+      "skillPoints": "R优先",
+      "note": "宝石手套让技能可暴击，R是技能所以能暴击；大腕加暴击伤害并把75%攻速转为暴击伤害。",
+      "simulated": "未模拟（与大招频率无关）",
+      "verification": "web+text",
+      "sources": [
+        "https://arammayhem.com/combo/champion/caitlyn/"
+      ]
+    },
+    {
+      "champion": "Caitlyn",
+      "kind": "alternative",
+      "style": "超远射程（广域武器）",
+      "augments": [
+        "ARAM_ScopierWeapons"
+      ],
+      "skillPoints": "按常规",
+      "note": "远程获得100攻击距离，女警本就射程最远。",
+      "simulated": "未模拟（与大招频率无关）",
+      "verification": "web+text",
+      "sources": [
+        "https://arammayhem.com/combo/champion/caitlyn/"
+      ]
+    },
+    {
+      "champion": "Caitlyn",
+      "kind": "alternative",
+      "style": "近战女警（拔剑）",
+      "augments": [
+        "ARAM_DrawYourSword"
+      ],
+      "skillPoints": "按常规",
+      "note": "变为近战形态，获得物攻、生命、攻速、吸血和移速（随放弃的射程提升）。第三方统计中是女警排名最高的海克斯，但会失去射程优势。",
+      "simulated": "未模拟（与大招频率无关）",
+      "verification": "web+text",
+      "sources": [
+        "https://arammayhem.com/combo/champion/caitlyn/",
+        "https://hexdata.com.cn/hero/51-caitlyn"
+      ]
+    },
+    {
+      "champion": "Jinx",
+      "kind": "alternative",
+      "style": "移速转攻速（踢踏舞者）",
+      "augments": [
+        "ARAM_TapDancer"
+      ],
+      "skillPoints": "按常规",
+      "note": "普攻提供移速，并按移速获得攻速；配合卢安娜的飓风。",
+      "simulated": "未模拟（与大招频率无关）",
+      "verification": "web+text",
+      "sources": [
+        "https://arammayhem.com/combo/champion/jinx/"
+      ]
+    },
+    {
+      "champion": "Jinx",
+      "kind": "alternative",
+      "style": "任务金铲铲（阿福的英雄）",
+      "augments": [
+        "ARAM_Quest_UrfsChampion"
+      ],
+      "skillPoints": "按常规",
+      "note": "完成击杀/助攻任务奖励黄金锅铲；第三方统计中金克丝排名最高的海克斯。",
+      "simulated": "未模拟（与大招频率无关）",
+      "verification": "web+text",
+      "sources": [
+        "https://hexdata.com.cn/hero/222-jinx"
+      ]
+    },
+    {
+      "champion": "Ashe",
+      "kind": "alternative",
+      "style": "暴击大招（宝石手套）",
+      "augments": [
+        "ARAM_JeweledGauntlet"
+      ],
+      "skillPoints": "R优先",
+      "note": "宝石手套让技能可暴击，R是技能。",
+      "simulated": "未模拟（与大招频率无关）",
+      "verification": "web+text",
+      "sources": [
+        "https://arammayhem.com/combo/champion/ashe/"
+      ],
+      "conflict": "艾希被动原文“艾希的暴击无法造成额外伤害”；技能暴击是否同样不加伤害未核实，可能无效。"
+    },
+    {
+      "champion": "Ashe",
+      "kind": "alternative",
+      "style": "法系艾希后排（王冠之重+适应）",
+      "augments": [
+        "HeavyIsTheCrown",
+        "ARAM_ADAPt"
+      ],
+      "skillPoints": "按常规",
+      "note": "适应把额外物理攻击转为法强；PeakBuild称适合在后方放大招的法系艾希。",
+      "simulated": "未模拟（与大招频率无关）",
+      "verification": "web+text",
+      "sources": [
+        "https://peakbuild.org/aram-mayhem/en/tips"
+      ]
     }
   ]
 }

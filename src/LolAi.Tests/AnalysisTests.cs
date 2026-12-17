@@ -172,20 +172,24 @@ internal static class AnalysisTests
                   {"champion":"Ashe","augments":["ArcaneAxiom"],"skillPoints":"E4","note":"n","simulated":"1.5秒","verification":"web+simulated","sources":["https://example.org/a"]},
                   {"champion":"Ashe","augments":["ARAM_ItsCritical"],"skillPoints":"x","note":"n","simulated":"s","verification":"web+simulated","sources":[]},
                   {"champion":"Ashe","augments":["ARAM_SkilledSniper"],"skillPoints":"x","note":"n","simulated":"s","verification":"guess","sources":[]},
+                  {"champion":"Ashe","kind":"alternative","style":"暴击","augments":["ARAM_ItsCritical"],"skillPoints":"R优先","note":"n","simulated":"s","verification":"web+text","sources":["https://example.org/b"]},
+                  {"champion":"Ashe","kind":"other","augments":["ARAM_ItsCritical"],"skillPoints":"x","note":"n","simulated":"s","verification":"web+text","sources":["https://example.org/b"]},
                   {"champion":"Jinx","augments":["ArcaneAxiom"],"skillPoints":"x","note":"n","simulated":"s","verification":"simulated","sources":[]}]}
                 """);
             var w2 = new List<string>();
             cat.Combos = ChampionCombos.Load(path, cat, w2);
             File.Delete(path);
-            T.Equal(2, cat.Combos.Entries.Count, "web entry without sources and unknown verification dropped: " + string.Join("; ", w2));
+            T.Equal(3, cat.Combos.Entries.Count, "web entry without sources, unknown verification and unknown kind dropped: " + string.Join("; ", w2));
             T.Equal(1, cat.Combos.Match("ashe", ["ArcaneAxiom", "X"]).Length, "matched by champion (case-insensitive) and augment");
-            T.Equal(0, cat.Combos.Match("Ashe", ["ARAM_ItsCritical"]).Length, "no combo for these options");
+            T.Equal("[其它玩法：暴击]", ChampionCombos.Describe(cat.Combos.Match("Ashe", ["ARAM_ItsCritical"]).Single(), cat)[..9], "alternative playstyle labelled");
+            T.Check(!ChampionCombos.Describe(cat.Combos.Match("Ashe", ["ARAM_ItsCritical"]).Single(), cat).Contains("模拟："), "alternatives carry no simulation");
+            T.Equal(0, cat.Combos.Match("Ashe", ["ARAM_UltimateUnstoppable"]).Length, "no combo for these options");
             var s = new AugmentSession(cat.Version, "Ashe", true);
             s.ObserveOptions(1, ["ARAM_ItsCritical", "ArcaneAxiom", "ARAM_SkilledSniper"]);
             var prompt = AnalysisContext.Build(cat, s.Snapshot(), new("Ashe", "艾希", null), 9, [], [], [], null, null).ToPromptJson();
-            T.Check(prompt.Contains("\"combos\":[") && prompt.Contains("加点：E4") && prompt.Contains("网络来源，机制已用数据核对"), prompt);
+            T.Check(prompt.Contains("\"combos\":[") && prompt.Contains("加点：E4") && prompt.Contains("网络来源，机制已用数据模拟核对") && prompt.Contains("[大招频率："), prompt);
             var none = new AugmentSession(cat.Version, "Ashe", true);
-            none.ObserveOptions(1, ["ARAM_ItsCritical", "ARAM_SkilledSniper", "ARAM_UltimateUnstoppable"]);
+            none.ObserveOptions(1, ["ARAM_SkilledSniper", "ARAM_UltimateUnstoppable"]);
             T.Check(!AnalysisContext.Build(cat, none.Snapshot(), new("Ashe", "艾希", null), 9, [], [], [], null, null).ToPromptJson().Contains("combos"), "omitted when nothing matches");
             return Task.CompletedTask;
         });
