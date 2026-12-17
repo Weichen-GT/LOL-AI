@@ -71,7 +71,7 @@ Existing files: src/LolAi.Core/{GameSession,LiveClient,AugmentSession}.cs; src/L
   - Overlay kept as `--overlay` and a button in the app; window bounds/DPI tracking not implemented.
 - [x] User setup: Windows 11 x64, i7-13700F, 32 GB RAM, RTX 4060 Ti 16 GB, 3440x1440 monitor, prior 2560x1080 borderless configuration; detect runtime geometry rather than hardcoding. Local OCR sufficient; no GPU requirement.
 - [x] Add a reliable startup command, setup/readme and troubleshooting: .NET 10 SDK, Chinese OCR capability, missing assets, API errors. UI tasks must not block; cancellation/disposal; actionable status.
-- [ ] Default normal TLS or independently verified certificate pin. Investigate Riot published root/custom trust with tests; one-shot diagnostic bypass remains explicitly diagnostic only, fixed loopback endpoint, no proxy/redirect, no API key. Never disable global TLS or reuse handler for cloud.
+- [x] Default normal TLS or independently verified certificate pin. Investigate Riot published root/custom trust with tests; one-shot diagnostic bypass remains explicitly diagnostic only, fixed loopback endpoint, no proxy/redirect, no API key. Never disable global TLS or reuse handler for cloud.
   - Not changed in this pass; the offline app does not use the Live Client API. Riot-root trust still to implement and test.
 
 ## P0 definition of done / acceptance
@@ -89,9 +89,10 @@ Existing files: src/LolAi.Core/{GameSession,LiveClient,AugmentSession}.cs; src/L
   - README updated (commands, status, blockers, scope). Commit/PR links: pending.
 
 ## P0.5 — live overlay (now in scope)
-- [ ] Detect an active Mayhem game via the Live Client API (mode KIWI); read champion, level, stats, items, both teams.
-- [ ] Capture the game window (Windows Graphics Capture or window BitBlt), detect the augment selection screen, run the existing recognizer, de-duplicate unchanged frames.
-- [ ] On new options, run the analyzer automatically (budgeted, cached) and show the recommended card plus short reasons in the overlay; one-click/hotkey to confirm the chosen card into session memory.
+- [x] Detect an active Mayhem game via the Live Client API (mode KIWI); read champion, level, stats, items, both teams.
+- [x] Capture the game window (Windows Graphics Capture or window BitBlt), detect the augment selection screen, run the existing recognizer, de-duplicate unchanged frames.
+- [x] On new options, run the analyzer automatically (budgeted, cached) and show the recommended card plus short reasons in the overlay; one-click/hotkey to confirm the chosen card into session memory.
+  - Evidence (2026-12-16): `LiveController`/`LiveAugmentTracker`/`LiveOverlay`/`GameWindow` (BitBlt of the client area while the game is in front, PerMonitorV2 DPI), Riot-root TLS for the local API. `LolAi.Tests` → 47 passed (live controller end to end with synthetic frames, TLS root check). Manual check at 3440x1440 with a stand-in game window: capture, placement, recognition, recommendation and the Alt+Shift+1 record worked. **Not yet run in a real Mayhem game** (needs the user). See docs/LIVE_OVERLAY.md.
 - [ ] Item recommendations from team compositions, augments and current items, using patch-specific mode item data (verify KIWI item IDs).
 
 ## P1 — after P0 works

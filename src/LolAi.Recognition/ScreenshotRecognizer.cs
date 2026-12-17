@@ -66,8 +66,21 @@ public sealed class ScreenshotRecognizer
     public async Task<RecognitionReport> RecognizeAsync(string path, AugmentCatalog catalog, IconSource? icons, CancellationToken ct)
     {
         var total = Stopwatch.StartNew();
-        var stats = new OcrStats();
         using var image = await ScreenshotImage.OpenAsync(path, ct);
+        return await RecognizeCoreAsync(image, Path.GetFileName(path), total, catalog, icons, ct);
+    }
+
+    // Live frames (captured game window pixels); nothing is written to disk.
+    public async Task<RecognitionReport> RecognizeAsync(PixelImage frame, AugmentCatalog catalog, IconSource? icons, CancellationToken ct)
+    {
+        var total = Stopwatch.StartNew();
+        using var image = await ScreenshotImage.FromPixelsAsync(frame, ct);
+        return await RecognizeCoreAsync(image, "live", total, catalog, icons, ct);
+    }
+
+    async Task<RecognitionReport> RecognizeCoreAsync(ScreenshotImage image, string name, Stopwatch total, AugmentCatalog catalog, IconSource? icons, CancellationToken ct)
+    {
+        var stats = new OcrStats();
         var warnings = new List<string>();
         var scale = Math.Clamp(TargetHeight / image.Height, 1.0, 3.0);
 
@@ -102,7 +115,7 @@ public sealed class ScreenshotRecognizer
                 if (match.Kind != TitleMatchKind.Unknown) row.Add(new(text, card.Title, match, "calibrated"));
             }
 
-        var full = await image.GetPixelsAsync(1.0, ct);
+        var full = icons is null ? null : await image.GetPixelsAsync(1.0, ct);
         var cards = new List<RecognizedCard>();
         var ordered = row.OrderBy(c => c.Bounds.X).ToArray();
         for (var i = 0; i < ordered.Length; i++)
@@ -111,7 +124,7 @@ public sealed class ScreenshotRecognizer
         if (cards.Count > 3) warnings.Add($"检测到 {cards.Count} 个标题，超过常见的 3 张；请确认。");
         if (cards.Any(c => c.TitleBounds.Right >= image.Width - 2 || c.TitleBounds.X <= 1))
             warnings.Add("有卡片贴近图片边缘，可能被裁切；不会推测缺失的卡片。");
-        return new(Path.GetFileName(path), image.Width, image.Height, [.. cards], [.. warnings], total.ElapsedMilliseconds, stats.Ms, stats.Calls);
+        return new(name, image.Width, image.Height, [.. cards], [.. warnings], total.ElapsedMilliseconds, stats.Ms, stats.Calls);
     }
 
     // Manual crop fallback: OCR one user-selected rectangle (original image coordinates).
@@ -129,14 +142,14 @@ public sealed class ScreenshotRecognizer
     sealed class OcrStats { public long Ms; public int Calls; }
     sealed record Candidate(string Text, PixelRect Bounds, TitleMatch Match, string Source);
 
-    async Task<RecognizedCard> FinishAsync(int index, Candidate c, int rowSize, PixelImage full, AugmentCatalog catalog, IconSource? icons, CancellationToken ct)
+    async Task<RecognizedCard> FinishAsync(int index, Candidate c, int rowSize, PixelImage? full, AugmentCatalog catalog, IconSource? icons, CancellationToken ct)
     {
         var iconRect = IconRegion(c.Bounds);
         var check = IconCheck.NotChecked;
         int? distance = null;
         string? suggested = c.Match.Single?.Id;
         var notes = new List<string>();
-        if (icons is not null && c.Match.Candidates.Length > 0 && iconRect.Clamp(full.Width, full.Height) is { IsEmpty: false } visible
+        if (icons is not null && full is not null && c.Match.Candidates.Length > 0 && iconRect.Clamp(full.Width, full.Height) is { IsEmpty: false } visible
             && visible.Width >= iconRect.Width * 0.8 && visible.Height >= iconRect.Height * 0.8)
         {
             var distances = new Dictionary<string, int>();
@@ -329,6 +342,20 @@ public sealed class ScreenshotImage : IDisposable
     {
         this.stream = stream;
         this.decoder = decoder;
+    }
+
+    public static async Task<ScreenshotImage> FromPixelsAsync(PixelImage pixels, CancellationToken ct)
+    {
+        var stream = new InMemoryRandomAccessStream();
+        try
+        {
+            var encoder = await BitmapEncoder.CreateAsync(BitmapEncoder.BmpEncoderId, stream).AsTask(ct);
+            encoder.SetPixelData(BitmapPixelFormat.Bgra8, BitmapAlphaMode.Ignore, (uint)pixels.Width, (uint)pixels.Height, 96, 96, pixels.Bgra);
+            await encoder.FlushAsync().AsTask(ct);
+            stream.Seek(0);
+            return new(stream, await BitmapDecoder.CreateAsync(stream).AsTask(ct));
+        }
+        catch { stream.Dispose(); throw; }
     }
 
     public static async Task<ScreenshotImage> OpenAsync(string path, CancellationToken ct)

@@ -1,0 +1,156 @@
+using System.IO;
+using LolAi.Core;
+using LolAi.Recognition;
+
+namespace LolAi.Tests;
+
+internal static class LiveTests
+{
+    sealed class FakeSource : ILiveSource
+    {
+        public GameSession? Game;
+        public PixelImage? Frame;
+        public bool Foreground = true;
+        public int Captures;
+        public Task<GameSession?> ReadGameAsync(CancellationToken ct) => Task.FromResult(Game);
+        public Task<GameFrame?> CaptureAsync(CancellationToken ct)
+        {
+            Captures++;
+            return Task.FromResult(Frame is null ? null : new GameFrame(Frame, new PixelRect(100, 50, Frame.Width, Frame.Height), Foreground));
+        }
+    }
+
+    sealed class FakeView : ILiveView
+    {
+        public LiveViewState? Last;
+        public void Update(LiveViewState state) => Last = state;
+    }
+
+    static GameSession Game(string mode = "KIWI", double time = 30, string champion = "Ashe") => new(mode, time, 1000,
+    [
+        new("x", "game_character_displayname_" + champion, "ORDER", true, [3031], 3),
+        new("x", "game_character_displayname_Sivir", "ORDER", false, [], 3),
+        new("x", "game_character_displayname_Brand", "CHAOS", false, [], 3)
+    ], 3, new(10, 0, 80, 0.7, 0, 700, 30, 30, 340), 0);
+
+    public static async Task Run()
+    {
+        await T.Case("live tracker: new round, reroll, flicker tolerance, close", () =>
+        {
+            var t = new LiveAugmentTracker();
+            T.Equal(LiveEventKind.None, t.Observe(null, false).Kind, "no screen");
+            T.Equal(LiveEventKind.NewRound, t.Observe(["a", "b", "c"], false).Kind, "opens");
+            T.Equal(LiveEventKind.None, t.Observe(["a", "b", "c"], false).Kind, "unchanged");
+            T.Equal(LiveEventKind.None, t.Observe(null, true).Kind, "partial frame ignored");
+            var reroll = t.Observe(["a", "d", "c"], false);
+            T.Check(reroll.Kind == LiveEventKind.Reroll && reroll.Options[1] == "d", "reroll while open");
+            T.Equal(LiveEventKind.None, t.Observe(null, false).Kind, "single miss tolerated");
+            T.Equal(LiveEventKind.None, t.Observe(["a", "d", "c"], false).Kind, "back after one miss");
+            t.Observe(null, false);
+            T.Equal(LiveEventKind.ScreenClosed, t.Observe(null, false).Kind, "closes after two misses");
+            T.Equal(LiveEventKind.NewRound, t.Observe(["e", "f", "g"], false).Kind, "next screen is a new round");
+        });
+
+        await T.Case("live client TLS: only chains ending at Riot's published root are trusted", () =>
+        {
+            var root = RiotRootCertificate.Load();
+            T.Equal(RiotRootCertificate.Sha256, root.GetCertHashString(System.Security.Cryptography.HashAlgorithmName.SHA256), "embedded root fingerprint");
+            T.Check(LiveClient.ValidatesToRiotRoot(root, root, System.Net.Security.SslPolicyErrors.RemoteCertificateChainErrors), "Riot root anchors");
+            using var key = System.Security.Cryptography.RSA.Create(2048);
+            var request = new System.Security.Cryptography.X509Certificates.CertificateRequest("CN=127.0.0.1", key,
+                System.Security.Cryptography.HashAlgorithmName.SHA256, System.Security.Cryptography.RSASignaturePadding.Pkcs1);
+            using var other = request.CreateSelfSigned(DateTimeOffset.UtcNow.AddDays(-1), DateTimeOffset.UtcNow.AddDays(1));
+            T.Check(!LiveClient.ValidatesToRiotRoot(other, root, System.Net.Security.SslPolicyErrors.RemoteCertificateChainErrors), "foreign self-signed rejected");
+            T.Check(!LiveClient.ValidatesToRiotRoot(root, root, System.Net.Security.SslPolicyErrors.RemoteCertificateNotAvailable), "missing certificate rejected");
+            using var client = new LiveClient();
+            T.Equal(LiveTlsMode.RiotRoot, client.Mode, "default mode");
+        });
+
+        if (!ScreenshotRecognizer.IsChineseOcrAvailable)
+        {
+            await T.Case("live controller: synthetic frames", () => throw new SkipException("Simplified Chinese OCR not installed"));
+            return;
+        }
+
+        var c = CatalogTests.Excerpt();
+        var dir = Path.Combine(Path.GetTempPath(), "lolai-live-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(dir);
+        try
+        {
+            async Task<PixelImage> Frame(string name, params string[] ids)
+            {
+                var spec = new SyntheticScreens.Spec(1920, 1080, [.. ids.Select(id => new SyntheticScreens.Card(c.DisplayName(id), c.Get(id)!.Description.Split('\n')[0], id))]);
+                var path = SyntheticScreens.Render(spec, dir, name);
+                return await ImageCodec.DecodeAsync(await File.ReadAllBytesAsync(path), default);
+            }
+            var round1 = await Frame("r1", "ARAM_UltimateRevolution", "ARAM_SkilledSniper", "ARAM_CelestialBody");
+            var reroll = await Frame("r1b", "ARAM_UltimateRevolution", "ARAM_StuckInHereWithMe", "ARAM_CelestialBody");
+            var empty = await Frame("empty");
+            var round2 = await Frame("r2", "ARAM_ItsCritical", "ARAM_WithHaste", "ARAM_ThreadtheNeedle");
+
+            await T.Case("live controller: detect, analyze, reroll, close, confirm by hotkey, next round", async () =>
+            {
+                var source = new FakeSource { Game = Game(), Frame = round1 };
+                var view = new FakeView();
+                var fake = new FakeAiProvider();
+                var analyzer = new AugmentAnalyzer(fake, new());
+                var prefs = Preferences.Load("config/champion-preferences.json");
+                var live = new LiveController(source, view, ScreenshotRecognizer.Create(), c, analyzer, null, prefs, null,
+                    new LiveOptions(GamePollInterval: TimeSpan.Zero, RecognizeInterval: TimeSpan.Zero));
+                var now = DateTimeOffset.UtcNow;
+                async Task Tick() { now = now.AddSeconds(3); await live.TickAsync(now, default); await live.PendingAnalysis; }
+
+                await Tick();
+                var s = view.Last!;
+                T.Check(s.Visible && s.Round == 1 && s.Cards.Length == 3, $"round 1 shown: {s.Status}");
+                T.Equal("终极变革", s.Recommendation, "rule recommendation (ultimate preference)");
+                T.Check(s.Cards.Single(x => x.Id == "ARAM_SkilledSniper").Rank == 3, "non-ultimate ranked last");
+                T.Check(s.GameRect == new PixelRect(100, 50, 1920, 1080), "overlay anchored to game rect");
+
+                await Tick();
+                T.Equal(1, fake.Calls, "unchanged frame: no new analysis");
+
+                source.Frame = reroll;
+                await Tick();
+                s = view.Last!;
+                T.Check(s.Round == 1 && s.Cards.Any(x => x.Id == "ARAM_StuckInHereWithMe") && fake.Calls == 2, "reroll re-analyzed in same round");
+
+                source.Frame = empty;
+                await Tick();
+                await Tick();
+                T.Check(view.Last!.Status.Contains("已关闭"), "screen closed: " + view.Last.Status);
+                T.Check(live.ConfirmChoice(1) && live.Session!.Snapshot().Confirmed.Single().Id == "ARAM_UltimateRevolution", "hotkey records pick");
+                T.Check(!live.ConfirmChoice(1), "no open round after recording");
+
+                source.Frame = round2;
+                await Tick();
+                var snap = live.Session!.Snapshot();
+                T.Check(snap.OpenRound == 2 && snap.HistoryComplete && view.Last!.Cards.Length == 3, "round 2 with complete history");
+
+                source.Foreground = false;
+                await Tick();
+                T.Check(!view.Last!.Visible, "hidden when game not in front");
+                source.Foreground = true;
+
+                source.Game = Game(time: 5, champion: "Jinx");
+                await Tick();
+                T.Check(live.Session!.ChampionKey == "Jinx" && live.Session.Snapshot().Confirmed.Length == 0, "new game resets session");
+            });
+
+            await T.Case("live controller: non-Mayhem mode and no game are ignored", async () =>
+            {
+                var source = new FakeSource { Game = Game(mode: "ARAM"), Frame = round1 };
+                var view = new FakeView();
+                var live = new LiveController(source, view, ScreenshotRecognizer.Create(), c, new AugmentAnalyzer(new FakeAiProvider(), new()), null, [], null,
+                    new LiveOptions(GamePollInterval: TimeSpan.Zero));
+                await live.TickAsync(DateTimeOffset.UtcNow, default);
+                T.Check(source.Captures == 0 && view.Last!.Status.Contains("不是海克斯大乱斗"), "no capture outside Mayhem");
+                var none = new FakeSource { Frame = round1 };
+                var live2 = new LiveController(none, view, ScreenshotRecognizer.Create(), c, new AugmentAnalyzer(new FakeAiProvider(), new()), null, [], null, new());
+                await live2.TickAsync(DateTimeOffset.UtcNow, default);
+                T.Check(none.Captures == 0 && !view.Last!.Visible, "no game: no capture, hidden");
+            });
+        }
+        finally { Directory.Delete(dir, true); }
+    }
+}

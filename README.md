@@ -1,12 +1,17 @@
 # LOL-AI (Mayhem AI)
 
-Local-first Windows companion for League of Legends ARAM Mayhem (NA, Simplified Chinese client text). **Current build: offline screenshot-to-analysis; the live overlay is next.** It never reads game memory or controls the game.
+Local-first Windows companion for League of Legends ARAM Mayhem (NA, Simplified Chinese client text). **Live overlay:** during an ARAM Mayhem game, the top-right overlay recognizes augment cards and recommends one, based on your champion, both teams, items, stats and the augments you already have. An offline screenshot workflow is also included. It never reads game memory or controls the game.
 
 ## Quick start (Windows 11, .NET 10 SDK)
 
 ```powershell
-dotnet run --project src/LolAi.Windows
+dotnet run --project src/LolAi.Windows -- --live     # app + live overlay (borderless/windowed game)
+dotnet run --project src/LolAi.Windows               # app only
 ```
+
+Live overlay ([docs/LIVE_OVERLAY.md](docs/LIVE_OVERLAY.md)): when the augment cards appear, it shows **推荐** with short reasons at the top-right of the game. Press **Alt+Shift+1/2/3** to record the card you took; Alt+Shift+F10 closes the overlay. To get real AI picks, select OpenAI and tick consent in the app first; otherwise the free rule-based demo ranks the cards.
+
+The offline window:
 
 This opens the offline analysis window:
 
@@ -33,7 +38,7 @@ dotnet run --project src/LolAi.AiProbe                                          
 ## Tests
 
 ```powershell
-dotnet run --project src/LolAi.Tests              # 41 unit/integration/synthetic-OCR tests; fake providers, no network
+dotnet run --project src/LolAi.Tests              # 47 unit/integration/synthetic-OCR/live tests; fake providers, no network
 dotnet run --project src/LolAi.Probe -- --self-test
 dotnet run --project src/LolAi.OcrProbe -- --self-test
 dotnet build src/LolAi.Windows -c Release; src\LolAi.Windows\bin\Release\net10.0-windows10.0.19041.0\LolAi.Windows.exe --smoke-test smoke.png
@@ -51,14 +56,15 @@ OCR tests are reported as SKIP when the Simplified Chinese OCR capability is not
 | AI analysis (OpenAI Responses, strict schema, store=false, validation, cache, coalescing, budget, usage) | Implemented, tested with mocks. **Real API call not yet run by the user.** |
 | Integrated WPF app | Implemented; UI smoke test drives demo → analysis → cache → record |
 | Static overlay | Demo only (unchanged); no window tracking yet |
-| Live overlay recommendations (augments, items) | In scope; not yet built (TODO.md P0.5) |
+| Live overlay: augment detection + recommendation | Implemented; tested with synthetic frames and a stand-in game window. **Not yet run in a real game.** |
+| Live item recommendations | Not built yet (TODO.md P0.5 step 4) |
 
 ## Known blockers
 
 - Real-world OCR accuracy needs your own screenshots. Run `LolAi.OcrProbe` on the original 716x855 cropped fixture and on full-resolution selection screens (not committed).
 - Real OpenAI usage and cost must be measured with your own key (`docs/AI_SETUP.md`). The default model `gpt-5.4-mini` and the `reasoning.effort=low` parameter are unverified against your account.
 - Catalog/icon redistribution terms are not legally reviewed (`docs/CATALOG.md`).
-- Riot-root TLS trust for the local Live Client API is not implemented. The offline app does not use that API.
+- Riot-root TLS for the local Live Client API is implemented but not yet checked against a real game certificate.
 
 ## Scope and privacy
 

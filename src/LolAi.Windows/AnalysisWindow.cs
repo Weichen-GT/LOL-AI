@@ -68,6 +68,14 @@ internal sealed class AnalysisWindow : Window
     readonly Button cancelButton = new() { Content = "取消", IsEnabled = false };
     readonly StackPanel results = new();
     readonly TextBlock usage = new() { Foreground = Muted, TextWrapping = TextWrapping.Wrap };
+    // Live overlay
+    readonly Button liveButton = new() { Content = "开启实时悬浮框", FontWeight = FontWeights.Bold };
+    readonly TextBlock liveInfo = new() { Foreground = Muted, TextWrapping = TextWrapping.Wrap };
+    LiveOverlay? liveOverlay;
+    LiveController? live;
+    LiveWindowSource? liveSource;
+    CancellationTokenSource? liveCts;
+    public bool StartLiveOnLoad { get; init; }
 
     public AnalysisWindow(bool autoInitialize = true)
     {
@@ -84,6 +92,9 @@ internal sealed class AnalysisWindow : Window
         if (autoInitialize) Loaded += async (_, _) => await InitializeAsync();
         Closed += (_, _) =>
         {
+            liveCts?.Cancel();
+            try { liveOverlay?.Close(); } catch (InvalidOperationException) { }
+            liveSource?.Dispose();
             life.Cancel();
             recognizeCts?.Cancel();
             analyzeCts?.Cancel();
@@ -180,6 +191,11 @@ internal sealed class AnalysisWindow : Window
     UIElement AnalysisColumn()
     {
         var s = new StackPanel();
+        s.Children.Add(new TextBlock { Text = "实时悬浮框（对局中自动识别海克斯并推荐）", Foreground = Brushes.Wheat, FontWeight = FontWeights.Bold, Margin = new Thickness(0, 0, 0, 4) });
+        liveButton.Click += (_, _) => ToggleLive();
+        s.Children.Add(Row(liveButton));
+        s.Children.Add(liveInfo);
+        s.Children.Add(new TextBlock { Text = "分析提供者（离线与实时共用）", Foreground = Brushes.Wheat, FontWeight = FontWeights.Bold, Margin = new Thickness(0, 10, 0, 4) });
         s.Children.Add(useDemo);
         s.Children.Add(useOpenAi);
         s.Children.Add(consent);
@@ -216,8 +232,9 @@ internal sealed class AnalysisWindow : Window
             var items = Items(c);
             manualAugment.ItemsSource = items;
             foreach (var box in optionBoxes) box.ItemsSource = items;
-            SetStatus(warnings.Length > 0 ? string.Join(" ", warnings) : "就绪。打开截图或点击“演示数据”。", warnings.Length > 0 ? Warn : Good);
+            SetStatus(warnings.Length > 0 ? string.Join(" ", warnings) : "就绪。打开截图或点击“演示数据”，或开启实时悬浮框。", warnings.Length > 0 ? Warn : Good);
             NewSession(false);
+            if (StartLiveOnLoad) ToggleLive();
         }
         catch (OperationCanceledException) { }
     }
@@ -695,6 +712,89 @@ internal sealed class AnalysisWindow : Window
             if (v.Length > 0) body.Children.Add(new TextBlock { Text = $"{k}：{v}", Foreground = Ink, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 2, 0, 0) });
         results.Children.Add(new Border { Background = new SolidColorBrush(Color.FromRgb(32, 42, 56)), CornerRadius = new CornerRadius(4), Padding = new Thickness(8), Margin = new Thickness(0, 4, 0, 4), Child = body });
         if (services.Catalog?.Get(fact.Id) is { } entry) icon.Source = await services.AugmentIconAsync(entry, life.Token);
+    }
+
+    // ---------- Live overlay ----------
+
+    void ToggleLive()
+    {
+        if (live is not null) { StopLive("实时悬浮框已关闭。"); return; }
+        if (services.Catalog is not { } catalog) { liveInfo.Text = "资料未就绪。"; return; }
+        if (services.Recognizer is not { } recognizer) { liveInfo.Text = "OCR 不可用：" + services.RecognizerError; return; }
+        AugmentAnalyzer analyzer;
+        if (useOpenAi.IsChecked == true)
+        {
+            if (services.OpenAiAnalyzer is null || consent.IsChecked != true) { liveInfo.Text = "使用 OpenAI 需先设置 OPENAI_API_KEY 并勾选同意。"; liveInfo.Foreground = Warn; return; }
+            analyzer = services.OpenAiAnalyzer;
+        }
+        else analyzer = services.DemoAnalyzer;
+
+        liveOverlay = new LiveOverlay(async id => services.Catalog?.Get(id) is { } e ? await services.AugmentIconAsync(e, life.Token) : null);
+        liveOverlay.EnsureCreated();
+        var overlayHandle = liveOverlay.Handle;
+        var client = LiveClient.FromEnvironment();
+        liveSource = new LiveWindowSource(client, () => overlayHandle);
+        var view = new MirrorView(liveOverlay, state => Dispatcher.BeginInvoke(() =>
+        {
+            liveInfo.Text = $"{state.Header} · {state.Status}" + (liveSource?.LastError is { } err ? "\n" + err : "") +
+                (state.Recommendation is null ? "" : $"\n推荐：{state.Recommendation}") + $"\nTLS：{client.Mode}";
+            liveInfo.Foreground = Ink;
+        }));
+        live = new LiveController(liveSource, view, recognizer, catalog, analyzer, services.ChampionsLoaded ? services.DataDragon : null,
+            services.Preferences, services.AugmentIconPixelsAsync, new LiveOptions());
+        liveOverlay.PickRequested += index =>
+        {
+            if (live?.ConfirmChoice(index) != true) liveInfo.Text = $"无法记录第 {index} 张（当前没有打开的选项）。";
+        };
+        liveOverlay.SaveFrameRequested += SaveLiveFrame;
+        liveOverlay.Closed += (_, _) => { if (live is not null) StopLive("悬浮框已关闭（Alt+Shift+F10）。"); };
+        liveCts = CancellationTokenSource.CreateLinkedTokenSource(life.Token);
+        _ = live.RunAsync(liveCts.Token);
+        liveButton.Content = "关闭实时悬浮框";
+        liveInfo.Text = $"实时悬浮框已开启（{analyzer.Provider.Name}）。进入海克斯大乱斗对局（无边框/窗口模式）后，选牌时右上角会显示推荐。";
+        liveInfo.Foreground = Good;
+    }
+
+    void StopLive(string message)
+    {
+        liveCts?.Cancel();
+        live = null;
+        var overlay = liveOverlay;
+        liveOverlay = null;
+        if (overlay is { IsLoaded: true } || overlay?.Handle != IntPtr.Zero) try { overlay?.Close(); } catch (InvalidOperationException) { }
+        liveSource?.Dispose();
+        liveSource = null;
+        liveButton.Content = "开启实时悬浮框";
+        liveInfo.Text = message;
+        liveInfo.Foreground = Muted;
+    }
+
+    // Alt+Shift+S: save the last captured game frame locally (for calibration); never uploaded.
+    void SaveLiveFrame()
+    {
+        if (live?.LastFrame is not { } frame) { liveInfo.Text = "还没有可保存的游戏画面。"; return; }
+        try
+        {
+            var dir = System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyPictures), "LolAi");
+            Directory.CreateDirectory(dir);
+            var path = System.IO.Path.Combine(dir, $"frame-{DateTime.Now:yyyyMMdd-HHmmss}.png");
+            var p = frame.Pixels;
+            var bitmap = BitmapSource.Create(p.Width, p.Height, 96, 96, PixelFormats.Bgra32, null, p.Bgra, p.Width * 4);
+            var encoder = new PngBitmapEncoder();
+            encoder.Frames.Add(BitmapFrame.Create(bitmap));
+            using (var file = File.Create(path)) encoder.Save(file);
+            liveInfo.Text = "已保存游戏画面：" + path;
+        }
+        catch (Exception e) { liveInfo.Text = "保存失败：" + e.Message; }
+    }
+
+    sealed class MirrorView(ILiveView overlay, Action<LiveViewState> mirror) : ILiveView
+    {
+        public void Update(LiveViewState state)
+        {
+            overlay.Update(state);
+            mirror(state);
+        }
     }
 
     // ---------- Smoke test (no dialogs, no network AI) ----------

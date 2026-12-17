@@ -72,7 +72,7 @@ internal static class AnalysisTests
             T.Throws<InvalidOperationException>(() => AnalysisContext.Build(c, empty.Snapshot(), new("Ashe", null, null), null, [], [], [], null, null), "no options");
         });
 
-        await T.Case("preferences: five champions, ultimate guidance, live disabled", () =>
+        await T.Case("preferences: five champions, ultimate guidance", () =>
         {
             T.Check(Prefs.Select(p => (p.ChampionKey, p.ChampionId)).SequenceEqual([("Ashe", 22), ("Teemo", 17), ("Caitlyn", 51), ("Jinx", 222), ("Karthus", 30)]), "ids");
             T.Check(Preferences.Guidance(Prefs[1]).Contains("充能恢复与冷却"), "Teemo charge vs cooldown");
@@ -111,7 +111,7 @@ internal static class AnalysisTests
             T.Check(ctx.UltimateCooldownEstimate()!.StartsWith("64秒"), "80 × 100/125 = 64");
             var teemo = ctx with { Champion = new("Teemo", null, new("毒性陷阱", "0.25", 3, "")), UltimateRank = 1 };
             T.Check(teemo.UltimateCooldownEstimate() is null, "no cooldown estimate for charge-based ultimates");
-            T.Check(ctx.Hash("m", "p") != (ctx with { Stats = game.SelfStats with { AbilityHaste = 40 } }).Hash("m", "p"), "stats in hash");
+            T.Check(ctx.Hash("m", "p") != (ctx with { Stats = game.SelfStats! with { AbilityHaste = 40 } }).Hash("m", "p"), "stats in hash");
         });
 
         await T.Case("analyzer: fake provider end-to-end, repeated analysis uses cache", async () =>
@@ -122,7 +122,8 @@ internal static class AnalysisTests
             var first = await analyzer.AnalyzeAsync(ctx, default);
             T.Equal(AnalysisStatus.Completed, first.Status, first.Message);
             T.Check(first.Result!.Options.Select(o => o.Id).SequenceEqual(ctx.OptionIds), "keyed by offered IDs in order");
-            T.Check(first.Result.InsufficientData && first.Result.Ranking.Length == 0, "fake never ranks");
+            T.Check(!first.Result.InsufficientData && first.Result.Ranking.SequenceEqual(["ARAM_UltimateRevolution", "ARAM_StuckInHereWithMe", "ARAM_CelestialBody"]),
+                "fake ranks ultimate-related effects first for an ultimate preference: " + string.Join(",", first.Result.Ranking));
             T.Check(first.Result.Options[0].Synergies.Contains("终极技能"), "ultimate preference noted");
             var again = await analyzer.AnalyzeAsync(ctx with { Revision = ctx.Revision + 5 }, default);
             T.Check(again.Status == AnalysisStatus.Cached && fake.Calls == 1 && analyzer.CallsThisSession == 1, "no second request");
@@ -276,6 +277,7 @@ internal static class AnalysisTests
                 T.Check(outcome.Result!.Options[0].Synergies.Contains("大招频率偏好相关") == expectsUlt, $"{champ} preference handling");
                 T.Check(!outcome.Result.Options[1].Synergies.Contains("偏好相关") &&
                     outcome.Result.Options[1].Synergies.Contains("非终极技能") == expectsUlt, $"{champ}: 狙击精英 (non-ultimate) is not ultimate synergy");
+                T.Check((outcome.Result.Ranking.Length > 0) == expectsUlt && (!expectsUlt || outcome.Result.Ranking[^1] == "ARAM_SkilledSniper"), $"{champ} rule ranking");
                 Console.WriteLine($"      {champ}: input≈{ctx.ToPromptJson().Length} chars | " +
                     string.Join(" | ", outcome.Result.Options.Select(o => $"{c.DisplayName(o.Id)}: {o.Synergies}")));
             }

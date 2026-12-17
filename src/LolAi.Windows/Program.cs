@@ -23,8 +23,25 @@ public static class Program
             app.Run(window);
             return code;
         }
+        if (args.Length >= 2 && args[0] == "--fake-game")
+        {
+            // Development: a borderless window showing a (synthetic) screenshot, used as a stand-in
+            // game window with LOLAI_GAME_PROCESS=LolAi.Windows. Brings itself to the front after 4 s.
+            var image = new System.Windows.Media.Imaging.BitmapImage(new Uri(Path.GetFullPath(args[1])));
+            var fake = new Window
+            {
+                Title = "Fake game (synthetic)", WindowStyle = WindowStyle.None, ResizeMode = ResizeMode.NoResize,
+                Left = 0, Top = 0, Width = image.PixelWidth, Height = image.PixelHeight,
+                Content = new System.Windows.Controls.Image { Source = image, Stretch = System.Windows.Media.Stretch.Fill }
+            };
+            var timer = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromSeconds(4) };
+            timer.Tick += (_, _) => { timer.Stop(); fake.Activate(); };
+            fake.Loaded += (_, _) => timer.Start();
+            return app.Run(fake);
+        }
         // Default: offline analysis window. --overlay: the separate static demo overlay only.
-        Window main = args.Contains("--overlay") ? new Overlay() : new AnalysisWindow();
+        // --live: open the analysis window and start the live overlay immediately.
+        Window main = args.Contains("--overlay") ? new Overlay() : new AnalysisWindow { StartLiveOnLoad = args.Contains("--live") };
         return app.Run(main);
     }
 }

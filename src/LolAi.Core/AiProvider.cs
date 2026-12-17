@@ -185,12 +185,14 @@ public sealed class FakeAiProvider : IAiProvider
         var confirmed = root.GetProperty("history").GetProperty("confirmed").EnumerateArray()
             .Select(c => c.GetProperty("name").GetString() ?? "").ToArray();
         var options = new JsonArray();
+        var relations = new List<(string Id, UltimateRelation Relation)>();
         foreach (var o in root.GetProperty("options").EnumerateArray())
         {
             var effect = o.GetProperty("effect").GetString() ?? "";
             var complete = o.GetProperty("effectComplete").GetBoolean();
             var first = effect.Split('\n', '。')[0].Trim();
             var ult = EffectText.Ultimate(effect);
+            relations.Add((o.GetProperty("id").GetString()!, ult));
             options.Add(new JsonObject
             {
                 ["id"] = o.GetProperty("id").GetString(),
@@ -203,10 +205,15 @@ public sealed class FakeAiProvider : IAiProvider
                 ["uncertainty"] = (complete ? "" : "部分数值未知。") + (historyComplete ? "" : "前序选择不完整。") is { Length: > 0 } u ? u : "仅依据目录文本。"
             });
         }
+        // Rule-based order only for an ultimate-frequency preference with a clear text difference.
+        static int Score(UltimateRelation r) => r switch { UltimateRelation.Affects => 0, UltimateRelation.None => 1, UltimateRelation.ExcludesUltimate => 2, _ => 3 };
+        var ranked = prefersUlt && relations.Select(r => Score(r.Relation)).Distinct().Count() > 1;
         var result = new JsonObject
         {
-            ["options"] = options, ["ranking"] = new JsonArray(),
-            ["rankingBasis"] = "演示模式不排序。", ["insufficientData"] = true
+            ["options"] = options,
+            ["ranking"] = ranked ? new JsonArray([.. relations.OrderBy(r => Score(r.Relation)).Select(r => (JsonNode)JsonValue.Create(r.Id)!)]) : new JsonArray(),
+            ["rankingBasis"] = ranked ? "规则：按效果是否涉及终极技能排序（演示，非 AI）。" : "演示模式：无明确规则差异，不排序。",
+            ["insufficientData"] = !ranked
         };
         return Task.FromResult(new AiResponse(result.ToJsonString(), new(request.Input.Length / 2, 0, 120, 0), null));
     }
