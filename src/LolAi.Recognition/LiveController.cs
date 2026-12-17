@@ -47,6 +47,7 @@ public sealed class LiveController(ILiveSource source, ILiveView view, Screensho
     readonly LiveAugmentTracker tracker = new();
     readonly Dictionary<string, UltimateInfo?> ultimates = new();
     readonly Dictionary<string, ChampionAbility[]> abilities = new();
+    readonly Dictionary<string, SpellTiming[]> spellTimings = new();
     // Ability augments: the champion ability each one acts on, read from the card text (this game only).
     readonly Dictionary<string, ChampionAbility> abilitySlots = new(StringComparer.Ordinal);
     public IReadOnlyDictionary<string, ChampionAbility> AbilitySlots => abilitySlots;
@@ -268,9 +269,16 @@ public sealed class LiveController(ILiveSource source, ILiveView view, Screensho
             try { kit = await dataDragon.AbilitiesAsync(key, ct); } catch (Exception) when (!ct.IsCancellationRequested) { kit = []; }
             abilities[key] = kit;
         }
-        return AnalysisContext.Build(catalog, session.Snapshot(), new ChampionFact(key, champ?.Name, ult, kit), g.SelfLevel is >= 1 and <= 30 ? g.SelfLevel : null,
+        if (!spellTimings.TryGetValue(key, out var spells) && dataDragon is not null)
+        {
+            try { spells = await dataDragon.SpellTimingsAsync(key, ct); } catch (Exception) when (!ct.IsCancellationRequested) { spells = []; }
+            spellTimings[key] = spells;
+        }
+        var itemUltimateHaste = dataDragon is null ? 0 : self.ItemIds.Select(dataDragon.CompletedItem).OfType<ItemInfo>().Sum(UltimatePlanner.UltimateHaste);
+        // Projection runs the simulator (CPU): keep it off the caller's thread.
+        return await Task.Run(() => AnalysisContext.Build(catalog, session.Snapshot(), new ChampionFact(key, champ?.Name, ult, kit, spells, itemUltimateHaste), g.SelfLevel is >= 1 and <= 30 ? g.SelfLevel : null,
             g.Allies.Select(p => p.ChampionKey), g.Enemies.Select(p => p.ChampionKey), items, pref, null, g.SelfStats,
-            g.UltimateRank is >= 0 and <= 3 ? g.UltimateRank : null, abilitySlots);
+            g.UltimateRank is >= 0 and <= 3 ? g.UltimateRank : null, abilitySlots), ct);
     }
 
     // Hotkey (Alt+Shift+I): refresh item advice now even if nothing changed.

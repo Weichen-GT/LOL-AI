@@ -31,9 +31,11 @@ public static class Preferences
 
 // Ultimate: relation to the ultimate (config/augment-ultimate.json), with verified flat haste for projections.
 public sealed record AugmentFact(string Id, string Name, string Rarity, string Effect, bool EffectComplete, int? Round = null,
-    string? Ultimate = null, int UltimateHaste = 0, int AbilityHaste = 0);
+    string? Ultimate = null, int UltimateHaste = 0, int AbilityHaste = 0, string? UltimateProjection = null);
 // Kit: passive and Q/W/E/R with short descriptions, so champion-specific augment synergies can be judged.
-public sealed record ChampionFact(string Key, string? Name, UltimateInfo? Ultimate, ChampionAbility[]? Kit = null)
+// Spells: per-rank cooldown data for the ultimate simulator (not sent to the model); ItemUltimateHaste: from owned items.
+public sealed record ChampionFact(string Key, string? Name, UltimateInfo? Ultimate, ChampionAbility[]? Kit = null,
+    SpellTiming[]? Spells = null, double ItemUltimateHaste = 0)
 {
     public const int KitDescriptionLength = 70;
     public string[]? KitLines() => Kit is { Length: > 0 } k
@@ -46,7 +48,7 @@ public sealed record AnalysisContext(
     string CatalogVersion, string Mode, int Round, int Revision,
     ChampionFact Champion, int? Level, string[] Allies, string[] Enemies, ItemRef[] Items,
     AugmentFact[] Confirmed, bool HistoryComplete, AugmentFact[] Options,
-    string? PreferenceGuidance, string? Notes, ChampionStats? Stats = null, int? UltimateRank = null, string[]? Combos = null)
+    string? PreferenceGuidance, string? Notes, ChampionStats? Stats = null, int? UltimateRank = null, string[]? Combos = null, string? Strategy = null)
 {
     public const int MaxNotesLength = 200;
     static readonly JsonSerializerOptions Canonical = new()
@@ -67,7 +69,8 @@ public sealed record AnalysisContext(
             Allies = [.. Allies.Order(StringComparer.Ordinal)],
             Enemies = [.. Enemies.Order(StringComparer.Ordinal)],
             Items = [.. Items.OrderBy(i => i.Id)],
-            Confirmed = [.. Confirmed.OrderBy(c => c.Round)]
+            Confirmed = [.. Confirmed.OrderBy(c => c.Round)],
+            Champion = Champion with { Spells = null }
         }, Canonical);
         var bytes = SHA256.HashData(Encoding.UTF8.GetBytes($"{model}\n{promptVersion}\n{canonical}"));
         return Convert.ToHexString(bytes);
@@ -103,7 +106,8 @@ public sealed record AnalysisContext(
             complete = HistoryComplete,
             confirmed = Confirmed.Select(c => new { round = c.Round, id = c.Id, name = c.Name, effect = c.Effect, effectComplete = c.EffectComplete, ultimate = c.Ultimate })
         },
-        options = Options.Select(o => new { id = o.Id, name = o.Name, rarity = o.Rarity, effect = o.Effect, effectComplete = o.EffectComplete, ultimate = o.Ultimate }),
+        options = Options.Select(o => new { id = o.Id, name = o.Name, rarity = o.Rarity, effect = o.Effect, effectComplete = o.EffectComplete, ultimate = o.Ultimate, ultimateProjection = o.UltimateProjection }),
+        strategy = Strategy,
         preference = PreferenceGuidance,
         combos = Combos is { Length: > 0 } ? Combos : null,
         notes = Notes
@@ -147,13 +151,24 @@ public sealed record AnalysisContext(
         if (notes?.Length > MaxNotesLength) notes = notes[..MaxNotesLength];
         AugmentFact Fact(string id, int? r = null) => AbilityAugments.Fact(catalog, id, abilitySlots, r);
         if (Preferences.UltimatePriority(preference)) enemies = [];   // owner decision: ignore the enemy team
+        var confirmedIds = snapshot.Confirmed.Select(c => c.Id).ToArray();
+        AugmentFact Option(string id)
+        {
+            var fact = Fact(id);
+            if (champion.Spells is not { Length: > 0 } spells || stats?.AbilityHaste is not double ah) return fact;
+            var overloadedOnR = abilitySlots?.GetValueOrDefault("Overloaded")?.Slot == "R";
+            return fact with { UltimateProjection = UltimateStrategy.Projection(spells, champion.Key, ah, champion.ItemUltimateHaste,
+                stats.AbilityPower ?? 0, stats.AttackSpeed ?? 0, confirmedIds, id, overloadedOnR) };
+        }
+        var strategy = Preferences.UltimatePriority(preference) ? UltimateStrategy.Direction(catalog, champion.Key, snapshot.Confirmed, abilitySlots) : null;
         return new(catalog.Version, catalog.Data.Mode, round, snapshot.Revision, champion, level,
             [.. allies.Where(s => !string.IsNullOrWhiteSpace(s)).Select(s => s.Trim()).Distinct()],
             [.. enemies.Where(s => !string.IsNullOrWhiteSpace(s)).Select(s => s.Trim()).Distinct()],
             [.. items.DistinctBy(i => i.Id)],
             [.. snapshot.Confirmed.Select(c => Fact(c.Id, c.Round))], snapshot.HistoryComplete,
-            [.. snapshot.Options.Select(id => Fact(id))],
+            [.. snapshot.Options.Select(Option)],
             preference is null ? null : $"{preference.Goal}；{Preferences.Guidance(preference)}", notes, stats, ultimateRank,
-            [.. catalog.Combos.Match(champion.Key, snapshot.Options.Concat(snapshot.Confirmed.Select(c => c.Id))).Select(c => ChampionCombos.Describe(c, catalog))]);
+            [.. catalog.Combos.Match(champion.Key, snapshot.Options.Concat(snapshot.Confirmed.Select(c => c.Id))).Select(c => ChampionCombos.Describe(c, catalog))],
+            strategy);
     }
 }

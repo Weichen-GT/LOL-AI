@@ -194,6 +194,35 @@ internal static class AnalysisTests
             return Task.CompletedTask;
         });
 
+        await T.Case("strategy: first two augments set the direction; projections at current haste", () =>
+        {
+            var cat = CatalogTests.Excerpt();
+            cat.UltimateTags = UltimateTags.Load("config/augment-ultimate.json", cat, []);
+            var path = Path.Combine(Path.GetTempPath(), "lolai-strategy-" + Guid.NewGuid().ToString("N") + ".json");
+            File.WriteAllText(path, """
+                {"schemaVersion":1,"entries":[
+                  {"champion":"Ashe","kind":"alternative","style":"暴击流","augments":["ARAM_ItsCritical"],"skillPoints":"x","note":"n","simulated":"s","verification":"web+text","sources":["https://example.org/b"]}]}
+                """);
+            cat.Combos = ChampionCombos.Load(path, cat, []);
+            File.Delete(path);
+            string D(params string[] ids) => UltimateStrategy.Direction(cat, "Ashe", ids.Select((id, i) => new AugmentChoice(i + 1, id)));
+            T.Check(D("ARAM_ItsCritical").StartsWith("未定调"), "one pick: not locked");
+            T.Check(D("ARAM_SkilledSniper", "ArcaneAxiom").StartsWith("主线：无限大招"), "frequency augment in the first two: ultimate");
+            T.Check(D("ARAM_ItsCritical", "ARAM_SkilledSniper").Contains("暴击流"), "alternative combo in the first two: special playstyle");
+            T.Check(D("ARAM_ItsCritical", "ArcaneAxiom").StartsWith("主线：无限大招"), "ultimate outranks the alternative");
+            T.Check(D("ARAM_SkilledSniper", "ARAM_UltimateUnstoppable", "ArcaneAxiom").StartsWith("主线：常规最优"), "a third-round ultimate card does not change the direction");
+
+            SpellTiming[] sp = [new("Q", [0, 0, 0, 0, 0, 0]), new("W", [0, 18, 14.5, 11, 7.5, 4]),
+                new("E", [5, 5, 5, 5, 5, 5], [2, 2, 2, 2, 2, 2], [100, 90, 80, 70, 60, 50]), new("R", [100, 100, 80, 60])];
+            var archmage = UltimateStrategy.Projection(sp, "Ashe", 70, 60, 0, 1, [], "ARAM_Archmage", false)!;
+            T.Check(archmage.StartsWith("大招约每26.1秒→") && archmage.Contains("当前技能急速70"), archmage);
+            T.Check(UltimateStrategy.Projection(sp, "Ashe", 70, 60, 0, 1, [], "ARAM_ItsCritical", false) is null, "unmodeled option: no projection");
+            T.Check(UltimateStrategy.Projection(sp, "Ashe", 70, 60, 0, 1, [], "Overloaded", false) is null, "Overloaded not on R: no projection");
+            var recursion = UltimateStrategy.Projection(sp, "Ashe", 70, 60, 0, 1, [], "ARAM_Recursion", false)!;
+            T.Check(recursion.Contains("→20.7秒"), "Recursion +60 haste: 60×100/(100+130+60) = 20.7 s: " + recursion);
+            return Task.CompletedTask;
+        });
+
         await T.Case("ultimate simulator: cooldown formula, Archmage threshold, resets, charges", () =>
         {
             // Synthetic spells: R 100/80/60, E 90/80/70/60/50 (plain cooldown), W 10.
