@@ -95,10 +95,12 @@ internal static class LiveTests
                 var fake = new FakeAiProvider();
                 var analyzer = new AugmentAnalyzer(fake, new());
                 var prefs = Preferences.Load("config/champion-preferences.json");
-                var live = new LiveController(source, view, ScreenshotRecognizer.Create(), c, analyzer, null, prefs, null,
-                    new LiveOptions(GamePollInterval: TimeSpan.Zero, RecognizeInterval: TimeSpan.Zero));
+                var dd = await ItemTests.SyntheticDataDragon(Path.Combine(dir, "dd"));
+                var itemFake = new FakeAiProvider();
+                var live = new LiveController(source, view, ScreenshotRecognizer.Create(), c, analyzer, dd, prefs, null,
+                    new LiveOptions(GamePollInterval: TimeSpan.Zero, RecognizeInterval: TimeSpan.Zero), new ItemAdvisor(itemFake));
                 var now = DateTimeOffset.UtcNow;
-                async Task Tick() { now = now.AddSeconds(3); await live.TickAsync(now, default); await live.PendingAnalysis; }
+                async Task Tick() { now = now.AddSeconds(3); await live.TickAsync(now, default); await live.PendingAnalysis; await live.PendingItems; }
 
                 await Tick();
                 var s = view.Last!;
@@ -106,6 +108,11 @@ internal static class LiveTests
                 T.Equal("终极变革", s.Recommendation, "rule recommendation (ultimate preference)");
                 T.Check(s.Cards.Single(x => x.Id == "ARAM_SkilledSniper").Rank == 3, "non-ultimate ranked last");
                 T.Check(s.GameRect == new PixelRect(100, 50, 1920, 1080), "overlay anchored to game rect");
+                await live.PendingItems;
+                live.RequestItems();
+                await live.PendingItems;
+                T.Check(view.Last!.Items is { Length: 3 } its && its.All(i => i.Id != 3031), "item advice shown, owned item excluded");
+                T.Equal(1, itemFake.Calls, "identical item context requested again: served from cache");
 
                 await Tick();
                 T.Equal(1, fake.Calls, "unchanged frame: no new analysis");
@@ -120,6 +127,8 @@ internal static class LiveTests
                 await Tick();
                 T.Check(view.Last!.Status.Contains("已关闭"), "screen closed: " + view.Last.Status);
                 T.Check(live.ConfirmChoice(1) && live.Session!.Snapshot().Confirmed.Single().Id == "ARAM_UltimateRevolution", "hotkey records pick");
+                await Tick();
+                T.Equal(2, itemFake.Calls, "confirmed augment refreshes item advice");
                 T.Check(!live.ConfirmChoice(1), "no open round after recording");
 
                 source.Frame = round2;

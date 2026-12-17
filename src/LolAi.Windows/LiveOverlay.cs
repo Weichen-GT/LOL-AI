@@ -17,7 +17,7 @@ internal sealed class LiveOverlay : Window, ILiveView
 {
     const int GwlExStyle = -20, WsExTransparent = 0x20, WsExNoActivate = 0x08000000, WsExToolWindow = 0x80;
     const int WmHotkey = 0x0312, ModAltShift = 0x0001 | 0x0004 | 0x4000;
-    const int HotkeyClose = 10, HotkeySave = 11, HotkeyPick = 1;   // pick ids 1..3
+    const int HotkeyClose = 10, HotkeySave = 11, HotkeyItems = 12, HotkeyPick = 1;   // pick ids 1..3
     static readonly Brush Ink = new SolidColorBrush(Color.FromRgb(235, 236, 240));
     static readonly Brush Muted = new SolidColorBrush(Color.FromRgb(165, 172, 182));
     static readonly Brush Gold = new SolidColorBrush(Color.FromRgb(240, 200, 100));
@@ -25,17 +25,20 @@ internal sealed class LiveOverlay : Window, ILiveView
 
     readonly StackPanel content = new();
     readonly Func<string, Task<BitmapImage?>> icon;
+    readonly Func<int, Task<BitmapImage?>> itemIcon;
     HwndSource? source;
     readonly List<int> hotkeys = [];
     LiveViewState? lastState;
 
     public event Action<int>? PickRequested;
     public event Action? SaveFrameRequested;
+    public event Action? ItemsRequested;
     public IntPtr Handle { get; private set; }
 
-    public LiveOverlay(Func<string, Task<BitmapImage?>> icon)
+    public LiveOverlay(Func<string, Task<BitmapImage?>> icon, Func<int, Task<BitmapImage?>> itemIcon)
     {
         this.icon = icon;
+        this.itemIcon = itemIcon;
         Title = "LOL-AI 实时悬浮框";
         Width = 380;
         SizeToContent = SizeToContent.Height;
@@ -64,6 +67,7 @@ internal sealed class LiveOverlay : Window, ILiveView
             source?.AddHook(Hook);
             Register(HotkeyClose, 0x79);              // F10
             Register(HotkeySave, 0x53);               // S
+            Register(HotkeyItems, 0x49);              // I
             for (var i = 0; i < 3; i++) Register(HotkeyPick + i, (uint)(0x31 + i));   // 1..3
         };
         Closed += (_, _) =>
@@ -87,6 +91,7 @@ internal sealed class LiveOverlay : Window, ILiveView
         handled = true;
         if (id == HotkeyClose) Close();
         else if (id == HotkeySave) SaveFrameRequested?.Invoke();
+        else if (id == HotkeyItems) ItemsRequested?.Invoke();
         else if (id >= HotkeyPick && id < HotkeyPick + 3) PickRequested?.Invoke(id - HotkeyPick + 1);
         return IntPtr.Zero;
     }
@@ -145,8 +150,33 @@ internal sealed class LiveOverlay : Window, ILiveView
             content.Children.Add(row);
         }
         foreach (var w in s.Warnings) content.Children.Add(Text("⚠ " + w, 11.5, Warn));
-        if (s.Round is not null)
-            content.Children.Add(Text("Alt+Shift+1/2/3 记录所选 · Alt+Shift+S 存截图 · Alt+Shift+F10 关闭", 10.5, Muted, top: 6));
+        if (s.Items is { Length: > 0 } || s.ItemStatus is not null)
+        {
+            content.Children.Add(Text("出装建议", 13, Brushes.Wheat, bold: true, top: 8));
+            if (s.ItemStatus is not null) content.Children.Add(Text(s.ItemStatus, 11.5, Muted));
+            var rank = 0;
+            foreach (var item in s.Items ?? [])
+            {
+                var row = new DockPanel { Margin = new Thickness(0, 4, 0, 0) };
+                var image = new Image { Width = 26, Height = 26, Margin = new Thickness(0, 0, 8, 0), VerticalAlignment = VerticalAlignment.Top };
+                DockPanel.SetDock(image, Dock.Left);
+                row.Children.Add(image);
+                _ = LoadItemIconAsync(image, item.Id);
+                var text = new StackPanel();
+                text.Children.Add(Text($"{++rank}. {item.Name}", 12.5, rank == 1 ? Gold : Ink, bold: rank == 1));
+                text.Children.Add(Text(Short(item.Reason), 11.5, Muted));
+                row.Children.Add(text);
+                content.Children.Add(row);
+            }
+        }
+        content.Children.Add(Text(s.Round is not null
+            ? "Alt+Shift+1/2/3 记录所选 · I 刷新出装 · S 存截图 · F10 关闭"
+            : "Alt+Shift+I 刷新出装 · Alt+Shift+F10 关闭", 10.5, Muted, top: 6));
+    }
+
+    async Task LoadItemIconAsync(Image image, int id)
+    {
+        try { image.Source = await itemIcon(id); } catch (Exception) { /* text remains */ }
     }
 
     async Task LoadIconAsync(Image image, string id)

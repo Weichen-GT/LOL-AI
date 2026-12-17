@@ -66,6 +66,8 @@ internal static class CatalogTests
             T.Equal("ARAM_UltimateUnstoppable", c.Match("终极无阻").Single?.Id, "card 1");
             T.Equal("ARAM_escAPADe", c.Match("赴险如夷").Single?.Id, "card 2");
             T.Check(c.Get("ARAM_UltimateUnstoppable")!.Description.Contains("3秒"), "Mayhem value 3s (Arena table says 2s)");
+            T.Equal(AugmentCatalog.SchemaVersion, c.Data.SchemaVersion, "excerpt built with current builder");
+            T.Check(c.Get("TitansPulse")!.Description.Contains("11级起3") && c.Get("TitansPulse")!.UnresolvedValues.Length == 0, "level breakpoints resolved");
         });
 
         await T.Case("catalog: strict normalized matching, aliases, ambiguity, near and unknown", () =>
@@ -91,8 +93,8 @@ internal static class CatalogTests
             var data = BuildSynthetic();
             T.Equal(3, data.Augments.Length, "listed augments only");
             var alpha = data.Augments.Single(a => a.Id == "SYN_Alpha");
-            T.Equal("持续3秒，提升25%。\n额外?层，?强化。", alpha.Description, "resolved description");
-            T.Check(alpha.UnresolvedValues.SequenceEqual(["Scaling", "Spellname"]), "unresolved list");
+            T.Equal("持续3秒，提升25%。\n额外?层，某技能强化。", alpha.Description, "resolved description");
+            T.Check(alpha.UnresolvedValues.SequenceEqual(["Scaling"]), "level-indexed value stays unresolved; spell name is a label");
             T.Equal(AugmentRarity.Prismatic, alpha.Rarity, "rarity");
             T.Equal("assets/ux/kiwi/augments/icons/syn_alpha_large.png", alpha.IconPath, "icon");
             T.Equal("综合甲", alpha.Names["zh_cn"], "alias locale name");
@@ -104,6 +106,32 @@ internal static class CatalogTests
             T.Equal("SYN_Alpha", catalog.Match("合成甲").Single?.Id, "primary first");
             var roundTrip = AugmentCatalog.Parse(catalog.Serialize());
             T.Equal(catalog.Version, roundTrip.Version, "round trip");
+        });
+
+        await T.Case("catalog builder: spell calculations, hashed names, multipliers, keywords", () =>
+        {
+            var values = new Dictionary<string, double[]>(StringComparer.OrdinalIgnoreCase)
+            {
+                ["Trigger"] = [0.5, 0.5], ["ArmorRatio"] = [2.2], ["Varies"] = [1, 2]
+            };
+            JsonElement J(string json) => JsonDocument.Parse(json).RootElement.Clone();
+            var calcs = new Dictionary<string, JsonElement>(StringComparer.OrdinalIgnoreCase)
+            {
+                ["Amp"] = J("""{"mFormulaParts":[{"mNumber":0.3,"__type":"NumberCalculationPart"}],"mDisplayAsPercent":true}"""),
+                [CatalogBuilder.BinHash("HiddenName")] = J("""{"mFormulaParts":[{"mNumber":8,"__type":"NumberCalculationPart"}]}"""),
+                ["Threshold"] = J("""{"mMultiplier":{"mNumber":100,"__type":"NumberCalculationPart"},"mFormulaParts":[{"mDataValue":"Trigger","__type":"NamedDataValueCalculationPart"}]}"""),
+                ["Hit"] = J("""{"mFormulaParts":[{"mStat":1,"mStatFormula":2,"mDataValue":"ArmorRatio","__type":"StatByNamedDataValueCalculationPart"},{"mStartValue":25,"mEndValue":125,"__type":"ByCharLevelInterpolationCalculationPart"}]}"""),
+                ["Steps"] = J("""{"mFormulaParts":[{"mLevel1Value":2,"mBreakpoints":[{"mLevel":11,"mAdditionalBonusAtThisLevel":1}],"__type":"ByCharLevelBreakpointsCalculationPart"}]}"""),
+                ["Range"] = J("""{"mFormulaParts":[{"mNumber":75,"__type":"NumberCalculationPart"}],"mRangedMultiplier":{"mNumber":0.667,"__type":"NumberCalculationPart"}}"""),
+                ["Weird"] = J("""{"mFormulaParts":[{"__type":"{2b25a73a}"}]}""")
+            };
+            var strings = new Dictionary<string, string> { ["item_keyword_onhit"] = "%i:OnHit% <OnHit>命中</OnHit>" };
+            var unresolved = new List<string>();
+            var text = CatalogBuilder.Resolve("@Amp@|@HiddenName@|@Threshold@%|@Hit@|@Steps@|@Range@|@Weird@|@Varies@|{{ Item_Keyword_OnHit }}",
+                values, unresolved, calcs, strings);
+            T.Equal("30%|8|50%|220%额外物理防御 + 25–125（随等级）|2，11级起3|75（远程 50）|?|?|命中", text, "evaluated");
+            T.Check(unresolved.SequenceEqual(["Weird", "Varies"]), "unknown shapes stay unresolved: " + string.Join(",", unresolved));
+            T.Equal("{2a606923}", CatalogBuilder.BinHash("MissileDamagePercent"), "CommunityDragon FNV-1a name hash");
         });
 
         await T.Case("catalog: duplicate IDs and bad schema rejected", () =>

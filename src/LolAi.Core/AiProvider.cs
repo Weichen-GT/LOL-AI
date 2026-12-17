@@ -180,6 +180,7 @@ public sealed class FakeAiProvider : IAiProvider
         if (Override is not null) return Task.FromResult(new AiResponse(Override(request), new(request.Input.Length / 2, 0, 50, 0), null));
         using var doc = JsonDocument.Parse(request.Input);
         var root = doc.RootElement;
+        if (request.SchemaName == "item_recommendation") return Task.FromResult(Items(root, request));
         var prefersUlt = root.TryGetProperty("preference", out var p) && p.ValueKind == JsonValueKind.String && p.GetString()!.Contains("大招");
         var historyComplete = root.GetProperty("history").GetProperty("complete").GetBoolean();
         var confirmed = root.GetProperty("history").GetProperty("confirmed").EnumerateArray()
@@ -216,6 +217,27 @@ public sealed class FakeAiProvider : IAiProvider
             ["insufficientData"] = !ranked
         };
         return Task.FromResult(new AiResponse(result.ToJsonString(), new(request.Input.Length / 2, 0, 120, 0), null));
+    }
+
+    // Candidates arrive ordered by the deterministic rule score; take the first three.
+    static AiResponse Items(JsonElement root, AiRequest request)
+    {
+        var picks = new JsonArray();
+        foreach (var c in root.GetProperty("candidates").EnumerateArray().Take(ItemAdvisor.Picks))
+        {
+            var stats = c.TryGetProperty("stats", out var st) ? st.GetString() ?? "" : "";
+            picks.Add(new JsonObject
+            {
+                ["id"] = c.GetProperty("id").GetString(),
+                ["reason"] = stats.Length > 0 ? Clip("规则匹配定位/阵容/海克斯：" + stats, 60) : "规则匹配（演示，非 AI）"
+            });
+        }
+        var result = new JsonObject
+        {
+            ["items"] = picks, ["basis"] = "规则：按英雄定位、敌方伤害类型、已选海克斯和偏好打分（演示，非 AI）。",
+            ["insufficientData"] = picks.Count < ItemAdvisor.Picks
+        };
+        return new AiResponse(result.ToJsonString(), new(request.Input.Length / 2, 0, 90, 0), null);
     }
 
     static string Clip(string s, int n) => s.Length <= n ? s : s[..n] + "…";

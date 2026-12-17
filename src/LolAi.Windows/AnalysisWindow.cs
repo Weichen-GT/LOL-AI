@@ -199,7 +199,7 @@ internal sealed class AnalysisWindow : Window
         s.Children.Add(useDemo);
         s.Children.Add(useOpenAi);
         s.Children.Add(consent);
-        s.Children.Add(Row(Btn("预览发送内容", (_, _) => PreviewContext()), analyzeButton, cancelButton));
+        s.Children.Add(Row(Btn("预览发送内容", (_, _) => PreviewContext()), analyzeButton, cancelButton, Btn("出装建议", async (_, _) => await RecommendItemsAsync())));
         analyzeButton.Click += async (_, _) => await AnalyzeAsync();
         cancelButton.Click += (_, _) => analyzeCts?.Cancel();
         s.Children.Add(contextView);
@@ -450,6 +450,8 @@ internal sealed class AnalysisWindow : Window
         session = new AugmentSession(c.Version, key, fromStart.IsChecked == true);
         services.DemoAnalyzer.ResetSession();
         services.OpenAiAnalyzer?.ResetSession();
+        services.DemoItems.ResetSession();
+        services.OpenAiItems?.ResetSession();
         analyzeCts?.Cancel();
         results.Children.Clear();
         pendingContext = null;
@@ -669,6 +671,56 @@ internal sealed class AnalysisWindow : Window
         }
     }
 
+    // Offline item advice from the current context fields and recorded augments.
+    async Task RecommendItemsAsync()
+    {
+        if (session is null || services.Catalog is not { } c) return;
+        if (!services.ChampionsLoaded) { SetStatus("出装建议需要 Data Dragon 装备资料（当前不可用）。", Warn); return; }
+        ItemAdvisor advisor;
+        if (useOpenAi.IsChecked == true)
+        {
+            if (services.OpenAiItems is null || consent.IsChecked != true) { SetStatus("使用 OpenAI 需先设置 OPENAI_API_KEY 并勾选同意。", Warn); return; }
+            advisor = services.OpenAiItems;
+        }
+        else advisor = services.DemoItems;
+        await EnsureUltimateAsync();
+        var dd = services.DataDragon;
+        var key = session.ChampionKey;
+        var champ = dd.FindChampion(key);
+        TeamMember[] Team(TextBox box) => [.. box.Text.Split([',', '，'], StringSplitOptions.RemoveEmptyEntries)
+            .Select(x => dd.FindChampion(x.Trim())).OfType<ChampionRef>().Select(x => new TeamMember(x.Key, x.Tags))];
+        var owned = items.Text.Split([',', '，', ' '], StringSplitOptions.RemoveEmptyEntries)
+            .Select(x => int.TryParse(x, out var id) ? id : 0).Where(id => id > 0).Select(dd.Item).ToArray();
+        var augments = session.Snapshot().Confirmed.Select(x => c.Get(x.Id)).OfType<AugmentEntry>()
+            .Select(a => new AugmentFact(a.Id, a.Name(c.Data.PrimaryLocale), a.Rarity.ToString(), a.Description, a.UnresolvedValues.Length == 0)).ToArray();
+        var context = ItemAdvisor.BuildContext(c.Data.Patch, new ChampionFact(key, champ?.Name, ultimate), champ?.Tags ?? [],
+            int.TryParse(level.Text, out var l) ? l : null, importedStats, Team(allies), Team(enemies), owned, augments,
+            services.Preferences.FirstOrDefault(p => p.ChampionKey.Equals(key, StringComparison.OrdinalIgnoreCase)), dd.CompletedItems);
+        SetStatus("正在生成出装建议…");
+        var result = await advisor.RecommendAsync(context, life.Token);
+        if (result.Advice is not { } advice) { SetStatus(result.Message, Bad); return; }
+        results.Children.Clear();
+        results.Children.Add(new TextBlock { Text = "出装建议" + (advisor.Provider.IsBillable ? "" : "（规则演示，非 AI）"), FontSize = 15, FontWeight = FontWeights.Bold, Foreground = Brushes.Wheat });
+        if (advice.Basis.Length > 0) results.Children.Add(new TextBlock { Text = advice.Basis, Foreground = Muted, TextWrapping = TextWrapping.Wrap });
+        var rank = 0;
+        foreach (var pick in advice.Picks)
+        {
+            var row = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 4, 0, 4) };
+            var image = new Image { Width = 36, Height = 36, Margin = new Thickness(0, 0, 8, 0) };
+            row.Children.Add(image);
+            var info = dd.CompletedItem(pick.Id);
+            row.Children.Add(new TextBlock
+            {
+                Text = $"{++rank}. {pick.Name}（{info?.Gold} 金）\n{pick.Reason}\n{info?.Stats}", Foreground = Ink, TextWrapping = TextWrapping.Wrap, MaxWidth = 380
+            });
+            results.Children.Add(row);
+            image.Source = await services.ItemIconAsync(pick.Id, life.Token);
+        }
+        foreach (var w in advice.Warnings) results.Children.Add(new TextBlock { Text = "⚠ " + w, Foreground = Warn, TextWrapping = TextWrapping.Wrap });
+        usage.Text = $"{advisor.Provider.Name} · 出装请求 {advisor.CallsThisSession} · 本次 输入 {result.Usage.InputTokens} 输出 {result.Usage.OutputTokens}{(result.Cached ? " · 缓存" : "")}";
+        SetStatus(result.Message, Good);
+    }
+
     void ShowOutcome(AugmentAnalyzer analyzer, AnalysisContext ctx, AnalysisOutcome outcome)
     {
         results.Children.Clear();
@@ -722,14 +774,21 @@ internal sealed class AnalysisWindow : Window
         if (services.Catalog is not { } catalog) { liveInfo.Text = "资料未就绪。"; return; }
         if (services.Recognizer is not { } recognizer) { liveInfo.Text = "OCR 不可用：" + services.RecognizerError; return; }
         AugmentAnalyzer analyzer;
+        ItemAdvisor itemAdvisor;
         if (useOpenAi.IsChecked == true)
         {
             if (services.OpenAiAnalyzer is null || consent.IsChecked != true) { liveInfo.Text = "使用 OpenAI 需先设置 OPENAI_API_KEY 并勾选同意。"; liveInfo.Foreground = Warn; return; }
             analyzer = services.OpenAiAnalyzer;
+            itemAdvisor = services.OpenAiItems!;
         }
-        else analyzer = services.DemoAnalyzer;
+        else
+        {
+            analyzer = services.DemoAnalyzer;
+            itemAdvisor = services.DemoItems;
+        }
 
-        liveOverlay = new LiveOverlay(async id => services.Catalog?.Get(id) is { } e ? await services.AugmentIconAsync(e, life.Token) : null);
+        liveOverlay = new LiveOverlay(async id => services.Catalog?.Get(id) is { } e ? await services.AugmentIconAsync(e, life.Token) : null,
+            id => services.ItemIconAsync(id, life.Token));
         liveOverlay.EnsureCreated();
         var overlayHandle = liveOverlay.Handle;
         var client = LiveClient.FromEnvironment();
@@ -741,12 +800,13 @@ internal sealed class AnalysisWindow : Window
             liveInfo.Foreground = Ink;
         }));
         live = new LiveController(liveSource, view, recognizer, catalog, analyzer, services.ChampionsLoaded ? services.DataDragon : null,
-            services.Preferences, services.AugmentIconPixelsAsync, new LiveOptions());
+            services.Preferences, services.AugmentIconPixelsAsync, new LiveOptions(), itemAdvisor);
         liveOverlay.PickRequested += index =>
         {
             if (live?.ConfirmChoice(index) != true) liveInfo.Text = $"无法记录第 {index} 张（当前没有打开的选项）。";
         };
         liveOverlay.SaveFrameRequested += SaveLiveFrame;
+        liveOverlay.ItemsRequested += () => live?.RequestItems(liveCts?.Token ?? default);
         liveOverlay.Closed += (_, _) => { if (live is not null) StopLive("悬浮框已关闭（Alt+Shift+F10）。"); };
         liveCts = CancellationTokenSource.CreateLinkedTokenSource(life.Token);
         _ = live.RunAsync(liveCts.Token);

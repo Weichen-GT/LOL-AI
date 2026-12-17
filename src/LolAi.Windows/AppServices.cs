@@ -24,6 +24,8 @@ internal sealed class AppServices : IDisposable
     public string? RecognizerError { get; private set; }
     public AugmentAnalyzer DemoAnalyzer { get; }
     public AugmentAnalyzer? OpenAiAnalyzer { get; }
+    public ItemAdvisor DemoItems { get; }
+    public ItemAdvisor? OpenAiItems { get; }
     public OpenAiOptions? OpenAi { get; }
     public AiPricing? Pricing { get; } = AiPricing.FromEnvironment();
 
@@ -36,7 +38,13 @@ internal sealed class AppServices : IDisposable
         var options = AnalyzerOptions.FromEnvironment();
         DemoAnalyzer = new AugmentAnalyzer(new FakeAiProvider(), options with { MaxCallsPerSession = 1000 });
         OpenAi = OpenAiOptions.FromEnvironment();
-        if (OpenAi is not null) OpenAiAnalyzer = new AugmentAnalyzer(new OpenAiResponsesProvider(aiHttp, OpenAi), options);
+        DemoItems = new ItemAdvisor(new FakeAiProvider(), 1000);
+        if (OpenAi is not null)
+        {
+            var provider = new OpenAiResponsesProvider(aiHttp, OpenAi);
+            OpenAiAnalyzer = new AugmentAnalyzer(provider, options);
+            OpenAiItems = new ItemAdvisor(provider, Math.Max(1, options.MaxCallsPerSession / 2 + 2));
+        }
     }
 
     public void InitRecognizer()
@@ -87,6 +95,22 @@ internal sealed class AppServices : IDisposable
         }
         catch (Exception) when (!ct.IsCancellationRequested) { /* icon optional; text remains */ }
         iconCache[entry.Id] = image;
+        return image;
+    }
+
+    public async Task<BitmapImage?> ItemIconAsync(int id, CancellationToken ct)
+    {
+        var key = "item:" + id;
+        if (iconCache.TryGetValue(key, out var cached)) return cached;
+        BitmapImage? image = null;
+        try
+        {
+            if (ChampionsLoaded && DataDragon.IconPath("item", $"{id}.png") is { } url)
+                image = ToBitmap(await new SafeDownloader(http).GetCachedAsync(new Uri(url),
+                    Path.Combine(CatalogStore.DefaultRoot, "ddragon", DataDragon.Version, "img", $"item-{id}.png"), 1 << 20, ct));
+        }
+        catch (Exception) when (!ct.IsCancellationRequested) { /* icon optional */ }
+        iconCache[key] = image;
         return image;
     }
 

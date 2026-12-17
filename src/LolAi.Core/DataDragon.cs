@@ -3,9 +3,12 @@ using System.Text.RegularExpressions;
 
 namespace LolAi.Core;
 
-public sealed record ChampionRef(string Key, int NumericId, string Name, string Title);
+public sealed record ChampionRef(string Key, int NumericId, string Name, string Title, string[] Tags);
 public sealed record UltimateInfo(string Name, string Cooldown, int? MaxCharges, string Description);
 public sealed record ItemRef(int Id, string? Name, bool Verified);
+
+// Completed-item facts from Data Dragon (patch + locale), used as recommendation candidates.
+public sealed record ItemInfo(int Id, string Name, int Gold, string[] Tags, string Stats, string PlainText, bool Boots);
 
 // Data Dragon champion/item names for one patch, using the NA client Chinese locale.
 // Mode-specific item IDs absent from Data Dragon stay unverified; no prefix stripping or name guessing.
@@ -14,6 +17,7 @@ public sealed partial class DataDragon(SafeDownloader downloader, string root)
     public const string Locale = "zh_MY";
     readonly Dictionary<string, ChampionRef> champions = new(StringComparer.OrdinalIgnoreCase);
     readonly Dictionary<int, string> items = new();
+    readonly Dictionary<int, ItemInfo> completed = new();
     public string Version { get; private set; } = "";
     public IReadOnlyCollection<ChampionRef> Champions => champions.Values;
 
@@ -28,14 +32,21 @@ public sealed partial class DataDragon(SafeDownloader downloader, string root)
         using var i = JsonDocument.Parse(await downloader.GetCachedAsync(new(Cdn($"data/{Locale}/item.json")), CachePath("item.json"), 1 << 23, ct));
         champions.Clear();
         items.Clear();
+        completed.Clear();
         foreach (var p in c.RootElement.GetProperty("data").EnumerateObject())
         {
             var v = p.Value;
             champions[p.Name] = new(p.Name, int.TryParse(v.GetProperty("key").GetString(), out var n) ? n : 0,
-                v.GetProperty("name").GetString() ?? p.Name, v.TryGetProperty("title", out var t) ? t.GetString() ?? "" : "");
+                v.GetProperty("name").GetString() ?? p.Name, v.TryGetProperty("title", out var t) ? t.GetString() ?? "" : "",
+                v.TryGetProperty("tags", out var tg) ? [.. tg.EnumerateArray().Select(x => x.GetString() ?? "")] : []);
         }
         foreach (var p in i.RootElement.GetProperty("data").EnumerateObject())
-            if (int.TryParse(p.Name, out var id)) items[id] = p.Value.GetProperty("name").GetString() ?? p.Name;
+        {
+            if (!int.TryParse(p.Name, out var id)) continue;
+            var v = p.Value;
+            items[id] = v.GetProperty("name").GetString() ?? p.Name;
+            if (Completed(id, v) is { } info) completed[id] = info;
+        }
     }
 
     // Accepts a stable key ("Ashe"), a raw Live Client key, a numeric ID, or a localized name.
@@ -50,6 +61,27 @@ public sealed partial class DataDragon(SafeDownloader downloader, string root)
         var byName = champions.Values.Where(x => TextNormalizer.Title(x.Name) == norm).ToArray();
         return byName.Length == 1 ? byName[0] : null;
     }
+
+    // Howling Abyss (map 12) purchasable end items: legendary (>= 2200 gold, builds into nothing) and
+    // tier-2 boots. Data Dragon has no Mayhem-specific shop list; IDs outside this set stay unverified.
+    static ItemInfo? Completed(int id, JsonElement v)
+    {
+        if (id >= 10000 || !v.TryGetProperty("maps", out var maps) || !maps.TryGetProperty("12", out var m12) || !m12.GetBoolean()) return null;
+        var gold = v.GetProperty("gold");
+        if (!gold.GetProperty("purchasable").GetBoolean() || (v.TryGetProperty("into", out var into) && into.GetArrayLength() > 0)) return null;
+        var tags = v.TryGetProperty("tags", out var t) ? t.EnumerateArray().Select(x => x.GetString() ?? "").ToArray() : [];
+        var total = gold.GetProperty("total").GetInt32();
+        var boots = tags.Contains("Boots");
+        if (tags.Contains("Consumable") || (!boots && total < 2200) || (boots && total < 900)) return null;
+        var desc = v.GetProperty("description").GetString() ?? "";
+        var statsMatch = StatsBlock().Match(desc);
+        var stats = statsMatch.Success ? Spaces().Replace(HtmlTag().Replace(BreakTag().Replace(statsMatch.Groups[1].Value, "，"), ""), " ").Trim(' ', '，') : "";
+        return new(id, v.GetProperty("name").GetString() ?? id.ToString(), total, tags, stats,
+            v.TryGetProperty("plaintext", out var pt) ? pt.GetString() ?? "" : "", boots);
+    }
+
+    public IReadOnlyCollection<ItemInfo> CompletedItems => completed.Values;
+    public ItemInfo? CompletedItem(int id) => completed.GetValueOrDefault(id);
 
     public ItemRef Item(int id) => items.TryGetValue(id, out var name) ? new(id, name, true) : new(id, null, false);
 
@@ -74,4 +106,7 @@ public sealed partial class DataDragon(SafeDownloader downloader, string root)
     [GeneratedRegex(@"^[A-Za-z0-9]+$")] private static partial Regex KeyPattern();
     [GeneratedRegex(@"^[A-Za-z0-9_]+\.png$")] private static partial Regex IconFile();
     [GeneratedRegex(@"<[^>]{1,80}>")] private static partial Regex HtmlTag();
+    [GeneratedRegex(@"<stats>(.*?)</stats>", RegexOptions.Singleline)] private static partial Regex StatsBlock();
+    [GeneratedRegex(@"<br\s*/?>", RegexOptions.IgnoreCase)] private static partial Regex BreakTag();
+    [GeneratedRegex(@"\s+")] private static partial Regex Spaces();
 }

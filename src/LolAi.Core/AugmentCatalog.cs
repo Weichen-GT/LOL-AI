@@ -29,7 +29,9 @@ public sealed record TitleMatch(TitleMatchKind Kind, string Text, AugmentEntry[]
 
 public sealed class AugmentCatalog
 {
-    public const int SchemaVersion = 1;
+    // 2: spell calculations resolved. Older cached catalogs still load but are rebuilt by CatalogStore.
+    public const int SchemaVersion = 2;
+    public const int MinimumSchemaVersion = 1;
     static readonly JsonSerializerOptions Json = new()
     {
         WriteIndented = false, PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
@@ -47,7 +49,7 @@ public sealed class AugmentCatalog
 
     public AugmentCatalog(AugmentCatalogData data)
     {
-        if (data.SchemaVersion != SchemaVersion) throw new InvalidDataException("Unsupported catalog schema.");
+        if (data.SchemaVersion < MinimumSchemaVersion || data.SchemaVersion > SchemaVersion) throw new InvalidDataException("Unsupported catalog schema.");
         if (string.IsNullOrWhiteSpace(data.Patch) || string.IsNullOrWhiteSpace(data.PrimaryLocale))
             throw new InvalidDataException("Catalog requires patch and locale.");
         Data = data;

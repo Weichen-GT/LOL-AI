@@ -1,0 +1,130 @@
+using System.IO;
+using System.Net.Http;
+using System.Text.Json.Nodes;
+using LolAi.Core;
+
+namespace LolAi.Tests;
+
+internal static class ItemTests
+{
+    // SYNTHETIC Data Dragon-shaped data (names/tags resemble real items; stats are illustrative).
+    static string Item(string name, int total, string tags, string stats, bool map12 = true, string? into = null, string plain = "") => $$"""
+        {"name":"{{name}}","description":"<mainText><stats>{{stats}}</stats><br><br>效果</mainText>","plaintext":"{{plain}}",
+         "gold":{"base":500,"purchasable":true,"total":{{total}},"sell":1},"tags":[{{tags}}],"maps":{"11":true,"12":{{(map12 ? "true" : "false")}}}
+         {{(into is null ? "" : $",\"into\":[\"{into}\"]")}}}
+        """;
+
+    public static readonly string ItemsJson = "{\"data\":{" + string.Join(",",
+        "\"3031\":" + Item("无尽之刃", 3500, "\"CriticalStrike\",\"Damage\"", "<attention>75</attention> 物理攻击<br><attention>25%</attention> 暴击机率"),
+        "\"3046\":" + Item("幻影之舞", 2650, "\"AttackSpeed\",\"CriticalStrike\",\"NonbootsMovement\"", "<attention>60%</attention> 攻击速度"),
+        "\"3156\":" + Item("玛莫提乌斯之噬", 3100, "\"Damage\",\"SpellBlock\",\"LifeSteal\"", "<attention>60</attention> 物理攻击<br><attention>40</attention> 魔法防御"),
+        "\"3071\":" + Item("黑色切割者", 3000, "\"Health\",\"Damage\",\"AbilityHaste\",\"ArmorPenetration\"", "<attention>40</attention> 物理攻击<br><attention>20</attention> 技能急速"),
+        "\"3089\":" + Item("灭世者的死亡之帽", 3600, "\"SpellDamage\"", "<attention>130</attention> 魔法攻击"),
+        "\"3065\":" + Item("振奋盔甲", 2700, "\"Health\",\"SpellBlock\",\"AbilityHaste\"", "<attention>450</attention> 生命<br><attention>60</attention> 魔法防御"),
+        "\"1038\":" + Item("暴风之剑", 1300, "\"Damage\"", "<attention>40</attention> 物理攻击", into: "3031"),
+        "\"3006\":" + Item("狂战士胫甲", 1100, "\"Boots\",\"AttackSpeed\"", "<attention>25%</attention> 攻击速度"),
+        "\"3158\":" + Item("明朗之靴", 900, "\"Boots\",\"AbilityHaste\"", "<attention>10</attention> 技能急速"),
+        "\"3999\":" + Item("峡谷专属", 3000, "\"Damage\"", "x", map12: false),
+        "\"223031\":" + Item("无尽之刃", 2500, "\"CriticalStrike\"", "x")) + "}}";
+
+    public static readonly string ChampionsJson = """
+        {"data":{
+          "Ashe":{"key":"22","name":"艾希","title":"寒冰射手","tags":["Marksman","Support"]},
+          "Sivir":{"key":"15","name":"希维尔","title":"x","tags":["Marksman"]},
+          "Jinx":{"key":"222","name":"金克斯","title":"x","tags":["Marksman"]},
+          "Brand":{"key":"63","name":"布兰德","title":"x","tags":["Mage"]},
+          "Lux":{"key":"99","name":"拉克丝","title":"x","tags":["Mage","Support"]},
+          "Zyra":{"key":"143","name":"婕拉","title":"x","tags":["Mage","Support"]},
+          "Malphite":{"key":"54","name":"墨菲特","title":"x","tags":["Tank","Fighter"]}}}
+        """;
+
+    public static async Task<DataDragon> SyntheticDataDragon(string root)
+    {
+        var http = new HttpClient(new FakeHttp((req, _) =>
+        {
+            var p = req.RequestUri!.AbsolutePath;
+            if (p.EndsWith("/item.json")) return Task.FromResult(FakeHttp.Json(ItemsJson));
+            if (p.EndsWith("/champion.json")) return Task.FromResult(FakeHttp.Json(ChampionsJson));
+            throw new HttpRequestException("not served in tests: " + p);
+        }));
+        var dd = new DataDragon(new SafeDownloader(http), root);
+        await dd.LoadAsync("16.24.1", default);
+        return dd;
+    }
+
+    public static async Task Run()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "lolai-items-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            var dd = await SyntheticDataDragon(root);
+            var c = CatalogTests.Excerpt();
+            TeamMember M(string key) => new(key, dd.FindChampion(key)!.Tags);
+
+            await T.Case("items: completed-item filter (map 12, legendary, boots; no components, other maps, 6-digit)", () =>
+            {
+                var ids = dd.CompletedItems.Select(i => i.Id).Order().ToArray();
+                T.Check(ids.SequenceEqual([3006, 3031, 3046, 3065, 3071, 3089, 3156, 3158]), string.Join(",", ids));
+                T.Equal("75 物理攻击，25% 暴击机率", dd.CompletedItem(3031)!.Stats, "stats text");
+                T.Check(dd.FindChampion("Ashe")!.Tags.SequenceEqual(["Marksman", "Support"]), "champion tags");
+            });
+
+            await T.Case("items: rule scoring by role, enemy damage profile, augments, preference, ownership", () =>
+            {
+                var adc = ItemAdvisor.Score(dd.CompletedItems, ["Marksman"], [], [], false, []);
+                T.Check(adc[0].Item.Id is 3031 or 3046, "crit/attack speed first for marksman: " + adc[0].Item.Name);
+                T.Check(adc.All(x => x.Item.Id != 3089), "no AP item for marksman");
+                var tank = ItemAdvisor.Score(dd.CompletedItems, ["Tank"], [M("Brand"), M("Lux"), M("Zyra")], [], false, []);
+                T.Equal(3065, tank[0].Item.Id, "tank vs three mages: magic resist health item");
+                var ult = ItemAdvisor.Score(dd.CompletedItems, ["Marksman"], [], [], true, []);
+                var noUlt = ItemAdvisor.Score(dd.CompletedItems, ["Marksman"], [], [], false, []);
+                T.Check(ult.First(x => x.Item.Id == 3071).Score > noUlt.First(x => x.Item.Id == 3071).Score, "ultimate preference boosts haste");
+                var crit = new AugmentFact("x", "x", "Gold", "获得50%暴击机率。", true);
+                T.Check(ItemAdvisor.Score(dd.CompletedItems, ["Fighter"], [], [crit], false, []).Take(3).Any(x => x.Item.Tags.Contains("CriticalStrike")), "crit augment pulls crit items");
+                var owned = ItemAdvisor.Score(dd.CompletedItems, ["Marksman"], [], [], false, [3031, 3006]);
+                T.Check(owned.All(x => x.Item.Id != 3031 && !x.Item.Boots), "owned items and second boots excluded");
+            });
+
+            ItemContext Context(int[]? owned = null, string champion = "Ashe") => ItemAdvisor.BuildContext("16.24",
+                new ChampionFact(champion, dd.FindChampion(champion)?.Name, null), dd.FindChampion(champion)!.Tags, 9, null,
+                [M("Sivir")], [M("Brand"), M("Malphite")], [.. (owned ?? []).Select(dd.Item)], [],
+                Preferences.Load("config/champion-preferences.json").FirstOrDefault(p => p.ChampionKey == champion), dd.CompletedItems);
+
+            await T.Case("items: advisor end to end (fake), cache, budget, de-identified prompt", async () =>
+            {
+                var fake = new FakeAiProvider();
+                var advisor = new ItemAdvisor(fake, 2);
+                var ctx = Context([3031]);
+                T.Check(ctx.Candidates.All(i => i.Id != 3031) && ctx.Candidates.Count(i => i.Boots) == 1, "owned removed; one boots option");
+                var json = ctx.ToPromptJson();
+                T.Check(json.Contains("3031:无尽之刃") && json.Contains("Brand(Mage)") && !json.Contains("#") && json.Length < 2500, $"prompt ({json.Length} chars)");
+                var first = await advisor.RecommendAsync(ctx, default);
+                T.Check(first.Ok && first.Advice!.Picks.Length == 3 && first.Advice.Picks.All(p => ctx.Candidates.Any(x => x.Id == p.Id)), first.Message);
+                var again = await advisor.RecommendAsync(ctx with { Level = 12 }, default);
+                T.Check(again.Cached && fake.Calls == 1, "level drift served from cache");
+                await advisor.RecommendAsync(Context([3031, 3046]), default);
+                var over = await advisor.RecommendAsync(Context([3031, 3046, 3071]), default);
+                T.Check(!over.Ok && over.Message.Contains("上限"), "budget");
+            });
+
+            await T.Case("items: validation rejects non-candidates, duplicates, wrong count, malformed", () =>
+            {
+                var ctx = Context();
+                var ids = ctx.Candidates.Select(x => x.Id.ToString()).ToArray();
+                string R(string[] picks, bool insufficient = false) => new JsonObject
+                {
+                    ["items"] = new JsonArray([.. picks.Select(id => (JsonNode)new JsonObject { ["id"] = id, ["reason"] = "理由" })]),
+                    ["basis"] = "b", ["insufficientData"] = insufficient
+                }.ToJsonString();
+                bool Ok(string text) => ItemAdvisor.TryValidate(text, ctx, ctx.ToPromptJson(), out _, out _);
+                T.Check(Ok(R([ids[0], ids[1], ids[2]])), "valid");
+                T.Check(!Ok(R([ids[0], ids[1], "3999"])), "not a candidate");
+                T.Check(!Ok(R([ids[0], ids[0], ids[1]])), "duplicate");
+                T.Check(!Ok(R([ids[0], ids[1]])), "wrong count");
+                T.Check(Ok(R([ids[0]], insufficient: true)), "fewer allowed when insufficient");
+                T.Check(!Ok("{bad"), "malformed");
+            });
+        }
+        finally { if (Directory.Exists(root)) Directory.Delete(root, true); }
+    }
+}

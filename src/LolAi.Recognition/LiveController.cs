@@ -20,7 +20,8 @@ public interface ILiveView
 public sealed record LiveCard(string Id, string Name, AugmentRarity Rarity, int? Rank, string? Strengths, string? Tradeoffs, string? Synergies);
 
 public sealed record LiveViewState(bool Visible, PixelRect? GameRect, string Header, string Status, LiveCard[] Cards,
-    string? Recommendation, string? Basis, string[] Warnings, bool Busy, int? Round);
+    string? Recommendation, string? Basis, string[] Warnings, bool Busy, int? Round,
+    ItemPick[]? Items = null, string? ItemStatus = null);
 
 public sealed record LiveOptions(bool RequireMayhem = true, TimeSpan? GamePollInterval = null, TimeSpan? RecognizeInterval = null)
 {
@@ -32,7 +33,8 @@ public sealed record LiveOptions(bool RequireMayhem = true, TimeSpan? GamePollIn
 // rerolls, analyze new options automatically (budgeted and cached), and push state to the overlay.
 // The pick itself is recorded only when the user presses the confirm hotkey.
 public sealed class LiveController(ILiveSource source, ILiveView view, ScreenshotRecognizer recognizer, AugmentCatalog catalog,
-    AugmentAnalyzer analyzer, DataDragon? dataDragon, ChampionPreference[] preferences, IconSource? icons, LiveOptions options)
+    AugmentAnalyzer analyzer, DataDragon? dataDragon, ChampionPreference[] preferences, IconSource? icons, LiveOptions options,
+    ItemAdvisor? itemAdvisor = null)
 {
     readonly LiveAugmentTracker tracker = new();
     readonly Dictionary<string, UltimateInfo?> ultimates = new();
@@ -46,9 +48,15 @@ public sealed class LiveController(ILiveSource source, ILiveView view, Screensho
     string status = "等待对局…";
     string[] warnings = [];
     bool busy;
+    // Item advice: refreshed when enemies, completed items or confirmed augments change, or on request.
+    string? itemKey;
+    ItemAdvice? itemAdvice;
+    string? itemStatus;
+    Task itemTask = Task.CompletedTask;
 
     public AugmentSession? Session { get; private set; }
     public Task PendingAnalysis { get; private set; } = Task.CompletedTask;
+    public Task PendingItems => itemTask;
     public GameFrame? LastFrame => lastFrame;
     public RecognitionReport? LastReport { get; private set; }
 
@@ -82,6 +90,7 @@ public sealed class LiveController(ILiveSource source, ILiveView view, Screensho
             Publish(null);
             return;
         }
+        MaybeRefreshItems(force: false, ct);
 
         var frame = await source.CaptureAsync(ct);
         if (frame is null || !frame.Foreground) { Publish(frame); return; }   // hidden when the game is not in front
@@ -119,6 +128,10 @@ public sealed class LiveController(ILiveSource source, ILiveView view, Screensho
             analysisCts?.Cancel();
             outcome = null;
             analyzer.ResetSession();
+            itemAdvisor?.ResetSession();
+            itemKey = null;
+            itemAdvice = null;
+            itemStatus = null;
         }
         status = tracker.ScreenVisible ? status : "对局中 · 等待海克斯选择界面";
     }
@@ -195,6 +208,50 @@ public sealed class LiveController(ILiveSource source, ILiveView view, Screensho
             g.UltimateRank is >= 0 and <= 3 ? g.UltimateRank : null);
     }
 
+    // Hotkey (Alt+Shift+I): refresh item advice now even if nothing changed.
+    public void RequestItems(CancellationToken ct = default) => MaybeRefreshItems(force: true, ct);
+
+    void MaybeRefreshItems(bool force, CancellationToken ct)
+    {
+        if (itemAdvisor is null || dataDragon is null || game?.Self is not { } self || Session is not { } session || !itemTask.IsCompleted) return;
+        var snap = session.Snapshot();
+        var owned = self.ItemIds.Where(id => dataDragon.CompletedItem(id) is not null).Order();
+        var key = string.Join("|", string.Join(",", game.Enemies.Select(e => e.ChampionKey).Order(StringComparer.Ordinal)),
+            string.Join(",", owned), string.Join(",", snap.Confirmed.Select(c => c.Id)));
+        if (!force && key == itemKey) return;
+        itemKey = key;
+        itemStatus = "出装建议生成中…";
+        var g = game;
+        itemTask = RecommendItemsAsync(g, session.ChampionKey, snap, ct);
+    }
+
+    async Task RecommendItemsAsync(GameSession g, string championKey, AugmentSnapshot snap, CancellationToken ct)
+    {
+        try
+        {
+            if (!ultimates.TryGetValue(championKey, out var ult))
+            {
+                try { ult = await dataDragon!.UltimateAsync(championKey, ct); } catch (Exception) when (!ct.IsCancellationRequested) { ult = null; }
+                ultimates[championKey] = ult;
+            }
+            TeamMember Member(Player p) => new(p.ChampionKey, dataDragon!.FindChampion(p.ChampionKey)?.Tags ?? []);
+            var champ = dataDragon!.FindChampion(championKey);
+            var augments = snap.Confirmed.Select(c => catalog.Get(c.Id)).OfType<AugmentEntry>()
+                .Select(a => new AugmentFact(a.Id, a.Name(catalog.Data.PrimaryLocale), a.Rarity.ToString(), a.Description, a.UnresolvedValues.Length == 0)).ToArray();
+            var context = ItemAdvisor.BuildContext(catalog.Data.Patch, new ChampionFact(championKey, champ?.Name, ult), champ?.Tags ?? [],
+                g.SelfLevel, g.SelfStats, [.. g.Allies.Select(Member)], [.. g.Enemies.Select(Member)],
+                [.. g.Self!.ItemIds.Select(dataDragon.Item)], augments,
+                preferences.FirstOrDefault(p => p.ChampionKey.Equals(championKey, StringComparison.OrdinalIgnoreCase)), dataDragon.CompletedItems);
+            var result = await itemAdvisor!.RecommendAsync(context, ct);
+            if (Session?.ChampionKey != championKey) return;
+            if (result.Advice is not null) itemAdvice = result.Advice;
+            itemStatus = result.Ok ? null : result.Message;
+        }
+        catch (OperationCanceledException) { }
+        catch (Exception e) { itemStatus = "出装建议失败：" + e.GetBaseException().Message; }
+        finally { if (!ct.IsCancellationRequested) Publish(lastFrame); }
+    }
+
     // Hotkey: the user states which card they actually picked (1-based screen order).
     public bool ConfirmChoice(int index)
     {
@@ -234,7 +291,7 @@ public sealed class LiveController(ILiveSource source, ILiveView view, Screensho
             (game?.SelfLevel is int lvl ? $" Lv{lvl}" : "") + (snap is null ? "" : $" · 已记录 {snap.Confirmed.Length} 个海克斯" + (snap.HistoryComplete ? "" : "（不完整）"));
         var extra = outcome?.Result?.Warnings ?? [];
         view.Update(new(frame is { Foreground: true } && Session is not null, frame?.ScreenRect, header, status, cards,
-            recommendation, basis, [.. warnings, .. extra], busy, snap?.OpenRound));
+            recommendation, basis, [.. warnings, .. extra], busy, snap?.OpenRound, itemAdvice?.Picks, itemStatus));
     }
 
     // 32x18 grayscale thumbnail packed as luminance values, for cheap change detection.
