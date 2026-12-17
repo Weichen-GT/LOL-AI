@@ -1,0 +1,92 @@
+{
+  "schemaVersion": 1,
+  "fixtureType": "cropped offline screenshot",
+  "width": 716,
+  "height": 855,
+  "coordinateSystem": "top-left origin, pixel x/y/width/height",
+  "completeSelection": false,
+  "liveCalibration": false,
+  "cards": [
+    {
+      "visibleIndex": 0,
+      "frame": {
+        "x": 41,
+        "y": 233,
+        "width": 322,
+        "height": 529
+      },
+      "icon": {
+        "x": 126,
+        "y": 273,
+        "width": 150,
+        "height": 154
+      },
+      "title": {
+        "x": 116,
+        "y": 468,
+        "width": 172,
+        "height": 34
+      },
+      "tag": {
+        "x": 175,
+        "y": 503,
+        "width": 53,
+        "height": 20
+      },
+      "description": {
+        "x": 73,
+        "y": 541,
+        "width": 259,
+        "height": 40
+      },
+      "reroll": {
+        "x": 170,
+        "y": 784,
+        "width": 70,
+        "height": 42
+      },
+      "expectedTitle": "终极无阻"
+    },
+    {
+      "visibleIndex": 1,
+      "frame": {
+        "x": 409,
+        "y": 233,
+        "width": 307,
+        "height": 529
+      },
+      "clippedRight": true,
+      "icon": {
+        "x": 491,
+        "y": 273,
+        "width": 160,
+        "height": 154
+      },
+      "title": {
+        "x": 486,
+        "y": 468,
+        "width": 172,
+        "height": 34
+      },
+      "tag": {
+        "x": 545,
+        "y": 503,
+        "width": 53,
+        "height": 20
+      },
+      "description": {
+        "x": 443,
+        "y": 541,
+        "width": 258,
+        "height": 40
+      },
+      "reroll": {
+        "x": 540,
+        "y": 784,
+        "width": 70,
+        "height": 42
+      },
+      "expectedTitle": "赴险如夷"
+    }
+  ]
+}
