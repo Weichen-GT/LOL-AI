@@ -55,6 +55,24 @@ if (args.Length >= 1 && args[0] == "--catalog")
     return 0;
 }
 
+if (args.Length == 2 && args[0] == "--items")
+{
+    // Rule-based item pre-selection for a champion (no AI call), using real Data Dragon items.
+    Console.OutputEncoding = System.Text.Encoding.UTF8;
+    using var http = SafeDownloader.CreateClient();
+    var downloader = new SafeDownloader(http);
+    var realm = await new CatalogStore(downloader, CatalogStore.DefaultRoot).GetRealmVersionAsync(CancellationToken.None);
+    var dd = new DataDragon(downloader, CatalogStore.DefaultRoot);
+    await dd.LoadAsync(realm, CancellationToken.None);
+    var champ = dd.FindChampion(args[1]) ?? throw new ArgumentException("unknown champion");
+    var pref = Preferences.Load("config/champion-preferences.json").FirstOrDefault(p => p.ChampionKey == champ.Key);
+    var scored = ItemAdvisor.Score(dd.CompletedItems, champ.Tags, [], [], pref?.PreferredPlaystyle.StartsWith("ultimate") == true, [], champ.Key);
+    Console.WriteLine($"{realm} {champ.Key} ({string.Join("/", champ.Tags)}) preference={pref?.PreferredPlaystyle ?? "none"}");
+    foreach (var (item, score, why) in scored.Take(8))
+        Console.WriteLine($"  {score,5:0.0}  {item.Name} ({item.Id})  [{string.Join(",", why)}]{(item.Ultimate is null ? "" : "  ult: " + item.Ultimate)}");
+    return 0;
+}
+
 if (args.Length == 2 && args[0] == "--ultimate")
 {
     // Prints the verified ultimate facts (Data Dragon + CommunityDragon charges) for a champion key.

@@ -32,7 +32,8 @@ public sealed record ItemContext(
         owned = Owned.Select(i => i.Verified ? $"{i.Id}:{i.Name}" : $"{i.Id}:未验证"),
         augments = Augments.Select(a => new { name = a.Name, effect = a.Effect }),
         preference = PreferenceGuidance,
-        candidates = Candidates.Select(c => new { id = c.Id.ToString(), name = c.Name, gold = c.Gold, stats = c.Stats, note = c.PlainText.Length > 0 ? c.PlainText : null })
+        candidates = Candidates.Select(c => new { id = c.Id.ToString(), name = c.Name, gold = c.Gold, stats = c.Stats,
+            ultimate = c.Ultimate, note = c.PlainText.Length > 0 ? c.PlainText : null })
     }, Canonical);
 
     public string Hash(string model) => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(
@@ -53,7 +54,7 @@ public sealed record ItemOutcome(bool Ok, ItemAdvice? Advice, string Message, Ai
 // augments, preference) keeps the prompt small; the provider ranks and explains 3 picks.
 public sealed class ItemAdvisor(IAiProvider provider, int maxCallsPerSession = 8)
 {
-    public const string PromptVersion = "items-v1";
+    public const string PromptVersion = "items-v2";
     public const int Picks = 3, MaxCandidates = 15;
     readonly Dictionary<string, ItemAdvice> cache = new();
     public int CallsThisSession { get; private set; }
@@ -64,6 +65,7 @@ public sealed class ItemAdvisor(IAiProvider provider, int maxCallsPerSession = 8
     public static readonly string Instructions =
         "你是《英雄联盟》海克斯大乱斗的出装助手。根据英雄定位、等级与属性、双方阵容、已有装备和已选海克斯，" +
         "从 candidates 中按优先顺序选出接下来最值得购买的 3 件装备（id 必须来自 candidates，不可重复）。" +
+        "candidates 的 ultimate 字段是与终极技能相关的被动（如终极技能加速、返还大招冷却），对偏好大招频率的英雄尤其重要。" +
         "只使用输入中的装备属性，不编造数值或胜率；reason 用简体中文不超过 40 字，说明与阵容/海克斯/偏好的关系。" +
         "basis 一句话总结思路。信息严重不足时 insufficientData=true。";
 
@@ -86,8 +88,10 @@ public sealed class ItemAdvisor(IAiProvider provider, int maxCallsPerSession = 8
 
     // Rule score: role fit + enemy damage profile + augment text hints + ultimate preference.
     public static (ItemInfo Item, double Score, string[] Why)[] Score(IEnumerable<ItemInfo> items, string[] championTags,
-        TeamMember[] enemies, AugmentFact[] augments, bool prefersUltimate, IEnumerable<int> owned)
+        TeamMember[] enemies, AugmentFact[] augments, bool prefersUltimate, IEnumerable<int> owned, string? championKey = null)
     {
+        items = items.Where(i => i.RequiredChampion is null ||
+            string.Equals(i.RequiredChampion, championKey, StringComparison.OrdinalIgnoreCase)).ToArray();
         var have = owned.ToHashSet();
         var ownsBoots = items.Any(i => i.Boots && have.Contains(i.Id));
         var weights = new Dictionary<string, double>();
@@ -115,6 +119,11 @@ public sealed class ItemAdvisor(IAiProvider provider, int maxCallsPerSession = 8
             {
                 var hits = i.Tags.Where(weights.ContainsKey).Distinct().OrderByDescending(t => weights[t]).ToArray();
                 var score = hits.Sum(t => weights[t]) + (i.Boots && !ownsBoots ? 1.5 : 0);
+                // Ultimate-frequency builds: ultimate haste is the strongest signal; refunds/other ult passives next.
+                // Only when the item also fits the role (an AD crit item is no use to an AP mage, whatever its ult haste).
+                var roleFit = hits.Any(t => t is not ("AbilityHaste" or "CooldownReduction"));
+                if (prefersUltimate && roleFit && i.UltimateHaste) { score += 4; hits = [.. hits, "UltimateHaste"]; }
+                else if (prefersUltimate && roleFit && i.Ultimate is not null) { score += 1.5; hits = [.. hits, "Ultimate"]; }
                 return (i, score, hits);
             })
             .Where(x => x.score > 0)
@@ -126,7 +135,7 @@ public sealed class ItemAdvisor(IAiProvider provider, int maxCallsPerSession = 8
         IEnumerable<ItemInfo> completed)
     {
         var prefersUlt = preference?.PreferredPlaystyle.StartsWith("ultimate") == true;
-        var scored = Score(completed, championTags, enemies, augments, prefersUlt, owned.Select(o => o.Id));
+        var scored = Score(completed, championTags, enemies, augments, prefersUlt, owned.Select(o => o.Id), champion.Key);
         var candidates = scored.Where(x => !x.Item.Boots).Take(MaxCandidates - 1).Select(x => x.Item)
             .Concat(scored.Where(x => x.Item.Boots).Take(1).Select(x => x.Item)).ToArray();
         return new(patch, champion, championTags, level, stats, allies, enemies, owned, augments,

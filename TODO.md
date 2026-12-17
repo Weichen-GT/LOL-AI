@@ -149,4 +149,6 @@ Follow-up 2 (same day): live overlay (steps 1–3), item recommendations (step 4
 
 Real OpenAI verification (2026-12-16, user's key, synthetic scenarios): `gpt-5.4-mini` available; `reasoning=low` with 300 tokens → incomplete (300/300 reasoning); `none` with 300 → incomplete; `none` with 800 → completed: 终极变革 > 笼中困兽 > 天界之身, 678 input / 384 output tokens. Items (`AiProbe --items`) → completed: 3 valid candidates, 1087 input / 122 output tokens. Defaults changed to reasoning `none`, 800 (augments) / 600 (items) output tokens.
 
+Ultimate-frequency builds (Ashe, Teemo, Caitlyn, Jinx, Karthus): items now carry their ultimate passive text from Data Dragon (e.g. 猎魔者弩箭/实验海克斯板 30 ultimate haste, 恶念 20, 公理弧刃 refund); with the preference, role-fitting ultimate-haste items get the top bonus; champion-exclusive items are filtered. `LolAi.Probe --items <Champion>` shows the rule pre-selection (verified for all five on 16.24.1).
+
 Outstanding blockers: real screenshot OCR validation (user images), redistribution terms review, Riot-root TLS, overlay window tracking, GitHub CI run for this branch, P1/P2 items.

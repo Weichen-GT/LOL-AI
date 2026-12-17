@@ -8,8 +8,9 @@ namespace LolAi.Tests;
 internal static class ItemTests
 {
     // SYNTHETIC Data Dragon-shaped data (names/tags resemble real items; stats are illustrative).
-    static string Item(string name, int total, string tags, string stats, bool map12 = true, string? into = null, string plain = "") => $$"""
-        {"name":"{{name}}","description":"<mainText><stats>{{stats}}</stats><br><br>效果</mainText>","plaintext":"{{plain}}",
+    static string Item(string name, int total, string tags, string stats, bool map12 = true, string? into = null, string plain = "",
+        string passive = "效果", string? required = null) => $$"""
+        {"name":"{{name}}","description":"<mainText><stats>{{stats}}</stats><br><br>{{passive}}</mainText>","plaintext":"{{plain}}",{{(required is null ? "" : $"\"requiredChampion\":\"{required}\",")}}
          "gold":{"base":500,"purchasable":true,"total":{{total}},"sell":1},"tags":[{{tags}}],"maps":{"11":true,"12":{{(map12 ? "true" : "false")}}}
          {{(into is null ? "" : $",\"into\":[\"{into}\"]")}}}
         """;
@@ -24,6 +25,9 @@ internal static class ItemTests
         "\"1038\":" + Item("暴风之剑", 1300, "\"Damage\"", "<attention>40</attention> 物理攻击", into: "3031"),
         "\"3006\":" + Item("狂战士胫甲", 1100, "\"Boots\",\"AttackSpeed\"", "<attention>25%</attention> 攻击速度"),
         "\"3158\":" + Item("明朗之靴", 900, "\"Boots\",\"AbilityHaste\"", "<attention>10</attention> 技能急速"),
+        "\"3118\":" + Item("恶念", 3000, "\"SpellDamage\",\"Mana\",\"AbilityHaste\"", "<attention>90</attention> 魔法攻击", plain: "", passive: "<passive>轻藐</passive>获得20终极技能加速。"),
+        "\"2512\":" + Item("猎魔者弩箭", 2800, "\"AttackSpeed\",\"CriticalStrike\",\"NonbootsMovement\"", "<attention>25%</attention> 攻击速度", passive: "<passive>暗夜守望</passive>获得30终极技能加速。"),
+        "\"3599\":" + Item("黑色长矛", 0 + 2500, "\"Damage\",\"CriticalStrike\"", "x", required: "Kalista"),
         "\"3999\":" + Item("峡谷专属", 3000, "\"Damage\"", "x", map12: false),
         "\"223031\":" + Item("无尽之刃", 2500, "\"CriticalStrike\"", "x")) + "}}";
 
@@ -76,7 +80,9 @@ internal static class ItemTests
             await T.Case("items: completed-item filter (map 12, legendary, boots; no components, other maps, 6-digit)", () =>
             {
                 var ids = dd.CompletedItems.Select(i => i.Id).Order().ToArray();
-                T.Check(ids.SequenceEqual([3006, 3031, 3046, 3065, 3071, 3089, 3156, 3158]), string.Join(",", ids));
+                T.Check(ids.SequenceEqual([2512, 3006, 3031, 3046, 3065, 3071, 3089, 3118, 3156, 3158, 3599]), string.Join(",", ids));
+                T.Check(dd.CompletedItem(2512) is { UltimateHaste: true, Ultimate: "暗夜守望获得30终极技能加速" }, dd.CompletedItem(2512)!.Ultimate ?? "null");
+                T.Check(dd.CompletedItem(3031)!.Ultimate is null && dd.CompletedItem(3599)!.RequiredChampion == "Kalista", "no ult passive; champion-exclusive flagged");
                 T.Equal("75 物理攻击，25% 暴击机率", dd.CompletedItem(3031)!.Stats, "stats text");
                 T.Check(dd.FindChampion("Ashe")!.Tags.SequenceEqual(["Marksman", "Support"]), "champion tags");
             });
@@ -106,6 +112,13 @@ internal static class ItemTests
                 T.Check(ult.First(x => x.Item.Id == 3071).Score > noUlt.First(x => x.Item.Id == 3071).Score, "ultimate preference boosts haste");
                 var crit = new AugmentFact("x", "x", "Gold", "获得50%暴击机率。", true);
                 T.Check(ItemAdvisor.Score(dd.CompletedItems, ["Fighter"], [], [crit], false, []).Take(3).Any(x => x.Item.Tags.Contains("CriticalStrike")), "crit augment pulls crit items");
+                var ultAdc = ItemAdvisor.Score(dd.CompletedItems, ["Marksman"], [], [], true, [], "Ashe");
+                T.Equal(2512, ultAdc[0].Item.Id, "ultimate-frequency marksman: ultimate-haste item first");
+                T.Check(ultAdc.All(x => x.Item.Id != 3599), "champion-exclusive item hidden from others");
+                var ultMage = ItemAdvisor.Score(dd.CompletedItems, ["Mage"], [], [], true, [], "Karthus");
+                T.Equal(3118, ultMage[0].Item.Id, "ultimate-frequency mage: AP ultimate-haste item first");
+                T.Check(ultMage.All(x => x.Item.Id != 2512 || x.Score < 3), "AD ultimate-haste item not boosted for a mage");
+                T.Check(ItemAdvisor.Score(dd.CompletedItems, ["Marksman"], [], [], false, [], "Kalista").Any(x => x.Item.Id == 3599), "offered to its champion");
                 var owned = ItemAdvisor.Score(dd.CompletedItems, ["Marksman"], [], [], false, [3031, 3006]);
                 T.Check(owned.All(x => x.Item.Id != 3031 && !x.Item.Boots), "owned items and second boots excluded");
             });

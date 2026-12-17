@@ -10,7 +10,10 @@ public sealed record UltimateInfo(string Name, string Cooldown, int? MaxCharges,
 public sealed record ItemRef(int Id, string? Name, bool Verified);
 
 // Completed-item facts from Data Dragon (patch + locale), used as recommendation candidates.
-public sealed record ItemInfo(int Id, string Name, int Gold, string[] Tags, string Stats, string PlainText, bool Boots);
+// Ultimate: passive text about the ultimate (ultimate haste, refunds) — not part of the stat block.
+// RequiredChampion: champion-exclusive items (e.g. Kalista, Gangplank) are only offered to that champion.
+public sealed record ItemInfo(int Id, string Name, int Gold, string[] Tags, string Stats, string PlainText, bool Boots,
+    string? Ultimate = null, bool UltimateHaste = false, string? RequiredChampion = null);
 
 // Data Dragon champion/item names for one patch, using the NA client Chinese locale.
 // Mode-specific item IDs absent from Data Dragon stay unverified; no prefix stripping or name guessing.
@@ -78,8 +81,20 @@ public sealed partial class DataDragon(SafeDownloader downloader, string root)
         var desc = v.GetProperty("description").GetString() ?? "";
         var statsMatch = StatsBlock().Match(desc);
         var stats = statsMatch.Success ? Spaces().Replace(HtmlTag().Replace(BreakTag().Replace(statsMatch.Groups[1].Value, "，"), ""), " ").Trim(' ', '，') : "";
+        // Ultimate-related passive: the sentence containing "终极技能" (e.g. "获得30终极技能加速。").
+        var plain = Spaces().Replace(HtmlTag().Replace(BreakTag().Replace(desc, "。"), ""), " ");
+        string? ultimate = null;
+        var at = plain.IndexOf("终极技能", StringComparison.Ordinal);
+        if (at >= 0)
+        {
+            var start = Math.Max(plain.LastIndexOf('。', at) + 1, at - 30);
+            var end = plain.IndexOf('。', at);
+            ultimate = plain[start..(end < 0 ? Math.Min(plain.Length, at + 40) : end)].Trim();
+        }
+        var ultimateHaste = ultimate is not null && (ultimate.Contains("终极技能加速") || ultimate.Contains("终极技能急速"));
         return new(id, v.GetProperty("name").GetString() ?? id.ToString(), total, tags, stats,
-            v.TryGetProperty("plaintext", out var pt) ? pt.GetString() ?? "" : "", boots);
+            v.TryGetProperty("plaintext", out var pt) ? pt.GetString() ?? "" : "", boots, ultimate, ultimateHaste,
+            v.TryGetProperty("requiredChampion", out var rc) ? rc.GetString() : null);
     }
 
     public IReadOnlyCollection<ItemInfo> CompletedItems => completed.Values;
