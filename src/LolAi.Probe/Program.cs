@@ -15,10 +15,14 @@ if (args.Contains("--self-test"))
     return 0;
 }
 
+var diagnostic = args.Contains("--local-diagnostic");
 try
 {
-    using var client = new LiveClient(Environment.GetEnvironmentVariable("LOLAI_RIOT_CERT_SHA256"));
-    using var ct = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+    var pin = Environment.GetEnvironmentVariable("LOLAI_RIOT_CERT_SHA256");
+    if (diagnostic && string.IsNullOrWhiteSpace(pin))
+        Console.Error.WriteLine("Diagnostic only: TLS peer identity is not verified for the fixed local Riot endpoint.");
+    using var client = new LiveClient(pin, diagnostic);
+    using var ct = new CancellationTokenSource(TimeSpan.FromSeconds(8));
     var session = await client.ReadAsync(ct.Token);
     Console.WriteLine($"{session.Mode} | {session.GameTime:F0}s | gold {session.Gold:F0}");
     foreach (var p in session.Players)
@@ -28,7 +32,7 @@ try
 }
 catch (Exception e)
 {
-    Console.Error.WriteLine($"Probe unavailable: {e.Message}");
-    Console.Error.WriteLine("Start Practice Tool. Check trusted TLS configuration if certificate validation fails.");
+    Console.Error.WriteLine($"Probe unavailable: {e.GetBaseException().Message}");
+    Console.Error.WriteLine("Start Practice Tool. For self-signed TLS diagnostics only, run with --local-diagnostic.");
     return 1;
 }
