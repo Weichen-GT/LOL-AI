@@ -17,3 +17,5 @@ jobs:
       - run: dotnet build src/LolAi.Windows/LolAi.Windows.csproj --configuration Release
       - run: dotnet build src/LolAi.AiProbe/LolAi.AiProbe.csproj --configuration Release
       - run: dotnet run --project src/LolAi.Probe --configuration Release -- --self-test
+      - run: dotnet build src/LolAi.OcrProbe/LolAi.OcrProbe.csproj --configuration Release
+      - run: dotnet run --project src/LolAi.OcrProbe --configuration Release -- --self-test
