@@ -18,15 +18,8 @@ jobs:
       - run: dotnet build src/LolAi.AiProbe/LolAi.AiProbe.csproj --configuration Release
       - run: dotnet run --project src/LolAi.Probe --configuration Release -- --self-test
       - run: dotnet run --project src/LolAi.OcrProbe --configuration Release -- --self-test
-      # Optional: real Chinese OCR tests run only if the runner can install the zh-CN OCR capability;
-      # otherwise they are reported as SKIP (not as passed).
-      - name: Install Simplified Chinese OCR capability (best effort)
-        continue-on-error: true
-        timeout-minutes: 10
-        shell: powershell
-        run: |
-          Add-WindowsCapability -Online -Name "Language.OCR~~~zh-CN~0.0.1.0"
-          dotnet run --project src/LolAi.OcrProbe --configuration Release -- --languages
+      # Chinese OCR is not installable on hosted runners within a reasonable time (capability install
+      # timed out at 10 min), so OCR-dependent tests report SKIP here and are verified on Windows locally.
       # Unit, integration and synthetic-screenshot OCR tests. Fake providers only; no API key, no network AI.
       - run: dotnet run --project src/LolAi.Tests --configuration Release
       # Drives the real WPF window: demo scenario, fake analysis, cache hit, choice recording.
