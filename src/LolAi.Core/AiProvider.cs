@@ -187,6 +187,7 @@ public sealed class FakeAiProvider : IAiProvider
             .Select(c => c.GetProperty("name").GetString() ?? "").ToArray();
         var options = new JsonArray();
         var relations = new List<(string Id, UltimateRelation Relation)>();
+        var tagged = new List<(string Id, int Rank)>();
         foreach (var o in root.GetProperty("options").EnumerateArray())
         {
             var effect = o.GetProperty("effect").GetString() ?? "";
@@ -194,12 +195,15 @@ public sealed class FakeAiProvider : IAiProvider
             var first = effect.Split('\n', '。')[0].Trim();
             var ult = EffectText.Ultimate(effect);
             relations.Add((o.GetProperty("id").GetString()!, ult));
+            var label = o.TryGetProperty("ultimate", out var tagNode) && tagNode.ValueKind == JsonValueKind.String ? tagNode.GetString() : null;
+            tagged.Add((o.GetProperty("id").GetString()!, UltimateTags.RankOf(label)));
             options.Add(new JsonObject
             {
                 ["id"] = o.GetProperty("id").GetString(),
                 ["strengths"] = first.Length == 0 ? "效果文本缺失" : Clip("效果要点：" + first, 80),
                 ["tradeoffs"] = "演示模式不评估取舍。",
-                ["synergies"] = prefersUlt && ult == UltimateRelation.Blocks ? "效果会阻止使用终极技能，与大招频率偏好冲突。"
+                ["synergies"] = prefersUlt && label is not null ? Clip(label, 60)
+                    : prefersUlt && ult == UltimateRelation.Blocks ? "效果会阻止使用终极技能，与大招频率偏好冲突。"
                     : prefersUlt && ult == UltimateRelation.Affects ? "效果涉及终极技能，与大招频率偏好相关（需核实具体数值）。"
                     : prefersUlt && ult == UltimateRelation.ExcludesUltimate ? "效果只作用于非终极技能，不直接提升大招频率。"
                     : confirmed.Length > 0 ? $"需人工比较与已选「{string.Join("、", confirmed)}」的关系。" : "无已确认的前序海克斯。",
@@ -207,13 +211,16 @@ public sealed class FakeAiProvider : IAiProvider
             });
         }
         // Rule-based order only for an ultimate-frequency preference with a clear text difference.
+        // With the ultimate classification (config) use its rank; otherwise fall back to the effect text.
         static int Score(UltimateRelation r) => r switch { UltimateRelation.Affects => 0, UltimateRelation.None => 1, UltimateRelation.ExcludesUltimate => 2, _ => 3 };
-        var ranked = prefersUlt && relations.Select(r => Score(r.Relation)).Distinct().Count() > 1;
+        var byTag = tagged.Any(t => t.Rank != UltimateTags.Unrelated);
+        var order = byTag ? tagged : relations.Select(r => (r.Id, Rank: Score(r.Relation))).ToList();
+        var ranked = prefersUlt && order.Select(r => r.Rank).Distinct().Count() > 1;
         var result = new JsonObject
         {
             ["options"] = options,
-            ["ranking"] = ranked ? new JsonArray([.. relations.OrderBy(r => Score(r.Relation)).Select(r => (JsonNode)JsonValue.Create(r.Id)!)]) : new JsonArray(),
-            ["rankingBasis"] = ranked ? "规则：按效果是否涉及终极技能排序（演示，非 AI）。" : "演示模式：无明确规则差异，不排序。",
+            ["ranking"] = ranked ? new JsonArray([.. order.OrderBy(r => r.Rank).Select(r => (JsonNode)JsonValue.Create(r.Id)!)]) : new JsonArray(),
+            ["rankingBasis"] = ranked ? (byTag ? "规则：按与大招的关系排序（大招频率 > 大招效果 > 无关 > 阻碍）（演示，非 AI）。" : "规则：按效果是否涉及终极技能排序（演示，非 AI）。") : "演示模式：无明确规则差异，不排序。",
             ["insufficientData"] = !ranked
         };
         return Task.FromResult(new AiResponse(result.ToJsonString(), new(request.Input.Length / 2, 0, 120, 0), null));

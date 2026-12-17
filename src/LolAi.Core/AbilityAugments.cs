@@ -18,6 +18,7 @@ public static class AbilityAugments
 
     public static bool NeedsSlot(AugmentEntry a) => a.Description.Contains(Placeholder, StringComparison.Ordinal);
     public static string? FixedSlot(string id) => Fixed.GetValueOrDefault(id);
+    public static int FixedSlotCount => Fixed.Count;
 
     // The ability whose name occurs in the card text, allowing small OCR errors (e.g. 法 read as 氵去): edit
     // distance up to 1 for 3–4 character names and 2 for longer ones; 1–2 character names must match exactly.
@@ -70,9 +71,11 @@ public static class AbilityAugments
     {
         var a = catalog.Get(id) ?? throw new InvalidOperationException($"Unknown augment ID: {id}");
         var effect = a.EffectKnown ? a.Description : "效果未知";
-        if (a.EffectKnown && slots?.GetValueOrDefault(id) is { } ability)
+        var ability = slots?.GetValueOrDefault(id);
+        if (a.EffectKnown && ability is not null)
             effect = effect.Replace(Placeholder, Describe(ability), StringComparison.Ordinal);
+        var tag = catalog.UltimateTags.Evaluate(a, ability);
         return new(a.Id, a.Name(catalog.Data.PrimaryLocale), a.Rarity.ToString(), effect,
-            a.EffectKnown && a.UnresolvedValues.Length == 0, round);
+            a.EffectKnown && a.UnresolvedValues.Length == 0, round, tag?.Label, tag?.UltimateHaste ?? 0, tag?.AbilityHaste ?? 0);
     }
 }

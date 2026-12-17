@@ -148,6 +148,10 @@ internal static class ItemTests
                 var expected = (60 * 100.0 / (100 + p0.AbilityHaste + 60)).ToString("0.#", System.Globalization.CultureInfo.InvariantCulture);
                 T.Check(p0.Projection!.StartsWith($"3级大招冷却约{expected}秒"), "rank-3 cooldown formula");
                 T.Check(Plans("Ashe", [2512]).All(p => p.Items.All(i => i.Id != 2512) && p.UltimateHaste >= 30), "owned item counted, not re-offered");
+                var withAug = UltimatePlanner.Plan(dd.CompletedItems, dd.FindChampion("Ashe")!.Tags, [],
+                    new ChampionFact("Ashe", null, new UltimateInfo("R", "100/80/60", null, "synthetic")), 0, 50)[0];
+                var expectedAug = (60 * 100.0 / (100 + p0.AbilityHaste + 60 + 50)).ToString("0.#", System.Globalization.CultureInfo.InvariantCulture);
+                T.Check(withAug.Projection!.StartsWith($"3级大招冷却约{expectedAug}秒") && withAug.Projection.Contains("其中已选海克斯50"), withAug.Projection);
                 T.Equal("3级大招每层充能约12.5秒（基础25秒，急速合计100；仅装备，不含海克斯与返还）",
                     UltimatePlanner.Project(new("R", "0.25", 3, "x", [3, 4, 5], [35, 30, 25]), 60, 40), "charge projection");
             });
@@ -173,6 +177,36 @@ internal static class ItemTests
                 await advisor.RecommendAsync(Context([3031, 3046]), default);
                 var over = await advisor.RecommendAsync(Context([3031, 3046, 3071]), default);
                 T.Check(!over.Ok && over.Message.Contains("上限"), "budget");
+            });
+
+            await T.Case("items: augment-linked items (quest/upgrade) verified, prioritized, forced into plans", () =>
+            {
+                var excerpt = CatalogTests.Excerpt();
+                AugmentEntry E(string id, string desc) => new(id, 1, new() { ["zh_my"] = id }, AugmentRarity.Gold, desc, true, [], null, []);
+                var cat = new AugmentCatalog(excerpt.Data with { Augments = [.. excerpt.Data.Augments,
+                    E("ARAM_Upgrade_IE", "获得500金钱。拥有无尽之刃后……"), E("SYN_Quest", "任务：拥有死亡之帽和中娅沙漏。")] });
+                var path = Path.Combine(Path.GetTempPath(), "lolai-links-" + Guid.NewGuid().ToString("N") + ".json");
+                File.WriteAllText(path, """
+                    {"schemaVersion":1,"entries":[
+                      {"id":"ARAM_Upgrade_IE","kind":"upgrade","items":[3031],"note":"强化无尽之刃"},
+                      {"id":"SYN_Quest","kind":"quest","items":[3089,3157],"note":"任务"},
+                      {"id":"NotInCatalog","kind":"quest","items":[3031],"note":"x"}]}
+                    """);
+                var warnings = new List<string>();
+                var links = AugmentItems.Load(path, cat, dd.CompletedItem, warnings);
+                File.Delete(path);
+                T.Check(warnings.Count == 2 && warnings.Any(w => w.Contains("3157")) && warnings.Any(w => w.Contains("NotInCatalog")), string.Join("; ", warnings));
+                T.Check(links.Get("SYN_Quest")!.Items.SequenceEqual([3089]), "unverified item dropped");
+
+                ItemContext Ctx(string champion, string augment) => ItemAdvisor.BuildContext("16.24", new ChampionFact(champion, null, null),
+                    dd.FindChampion(champion)!.Tags, 9, null, [], [], [], [AbilityAugments.Fact(cat, augment, null)],
+                    Preferences.Load("config/champion-preferences.json").FirstOrDefault(p => p.ChampionKey == champion), dd.CompletedItems, links);
+                var sivir = Ctx("Sivir", "ARAM_Upgrade_IE");
+                T.Equal(3031, sivir.Candidates[0].Id, "upgraded item listed first");
+                T.Check(sivir.ToPromptJson().Contains("ARAM_Upgrade_IE（强化）：无尽之刃；强化无尽之刃"), sivir.ToPromptJson());
+                var ashe = Ctx("Ashe", "SYN_Quest");
+                T.Check(ashe.Plans!.All(p => p.Items.Any(i => i.Id == 3089)), "quest item forced into every ultimate plan, even off-role");
+                T.Equal(3089, ashe.Candidates[0].Id, "quest item first");
             });
 
             await T.Case("items: validation rejects non-candidates, duplicates, wrong count, malformed", () =>

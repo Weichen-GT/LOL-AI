@@ -78,6 +78,8 @@ public sealed class AugmentCatalog
     }
 
     public AugmentEntry? Get(string id) => byId.GetValueOrDefault(id);
+    // Classification of augments by relation to the ultimate; empty until loaded from config.
+    public UltimateTags UltimateTags { get; set; } = UltimateTags.Empty;
     public string DisplayName(string id) => Get(id)?.Name(Data.PrimaryLocale) ?? id;
 
     // Strict normalized match in the client locale first, then alias locales, then a

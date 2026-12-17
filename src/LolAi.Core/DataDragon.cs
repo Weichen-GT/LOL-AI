@@ -105,6 +105,8 @@ public sealed partial class DataDragon(SafeDownloader downloader, string root)
 
     public IReadOnlyCollection<ItemInfo> CompletedItems => completed.Values;
     public ItemInfo? CompletedItem(int id) => completed.GetValueOrDefault(id);
+    // Augments that require or upgrade specific items; empty until loaded from config.
+    public AugmentItems AugmentItems { get; set; } = AugmentItems.Empty;
 
     public ItemRef Item(int id) => items.TryGetValue(id, out var name) ? new(id, name, true) : new(id, null, false);
 

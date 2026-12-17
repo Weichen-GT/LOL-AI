@@ -73,9 +73,30 @@ internal sealed class AppServices : IDisposable
         }
         try
         {
+            var tagWarnings = new List<string>();
+            Catalog!.UltimateTags = UltimateTags.Load(Path.Combine(ConfigDirectory, "augment-ultimate.json"), Catalog, tagWarnings);
+            // An excerpt lacks most entries: only number mismatches are worth showing then.
+            warnings.AddRange(CatalogIsExcerpt ? tagWarnings.Where(w => !w.Contains("不在当前目录")) : tagWarnings);
+        }
+        catch (Exception e) when (e is IOException or InvalidDataException or System.Text.Json.JsonException)
+        {
+            warnings.Add($"大招分类文件无法读取（{e.Message}）；不使用大招分类。");
+        }
+        try
+        {
             realm ??= Catalog!.Data.Patch + ".1";
             await DataDragon.LoadAsync(realm, ct);
             ChampionsLoaded = true;
+            try
+            {
+                var linkWarnings = new List<string>();
+                DataDragon.AugmentItems = AugmentItems.Load(Path.Combine(ConfigDirectory, "augment-items.json"), Catalog!, DataDragon.CompletedItem, linkWarnings);
+                warnings.AddRange(CatalogIsExcerpt ? linkWarnings.Where(w => !w.Contains("不在当前目录")) : linkWarnings);
+            }
+            catch (Exception e) when (e is IOException or InvalidDataException or System.Text.Json.JsonException)
+            {
+                warnings.Add($"海克斯装备关联文件无法读取（{e.Message}）；不使用该关联。");
+            }
         }
         catch (Exception e) when (!ct.IsCancellationRequested)
         {

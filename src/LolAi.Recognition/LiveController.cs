@@ -304,7 +304,7 @@ public sealed class LiveController(ILiveSource source, ILiveView view, Screensho
             var context = ItemAdvisor.BuildContext(catalog.Data.Patch, new ChampionFact(championKey, champ?.Name, ult), champ?.Tags ?? [],
                 g.SelfLevel, g.SelfStats, [.. g.Allies.Select(Member)], [.. g.Enemies.Select(Member)],
                 [.. g.Self!.ItemIds.Select(dataDragon.Item)], augments,
-                preferences.FirstOrDefault(p => p.ChampionKey.Equals(championKey, StringComparison.OrdinalIgnoreCase)), dataDragon.CompletedItems);
+                preferences.FirstOrDefault(p => p.ChampionKey.Equals(championKey, StringComparison.OrdinalIgnoreCase)), dataDragon.CompletedItems, dataDragon.AugmentItems);
             var result = await itemAdvisor!.RecommendAsync(context, ct);
             if (Session?.ChampionKey != championKey) return;
             if (result.Advice is not null) itemAdvice = result.Advice;

@@ -40,6 +40,15 @@ if (args.Length >= 1 && args[0] == "--catalog")
     foreach (var n in c.Data.Notes) Console.WriteLine("NOTE: " + n);
     var dupes = c.Augments.GroupBy(a => TextNormalizer.Title(a.Name(c.Data.PrimaryLocale))).Where(g => g.Count() > 1);
     foreach (var g in dupes) Console.WriteLine($"Duplicate title {g.First().Name(c.Data.PrimaryLocale)}: {string.Join(", ", g.Select(a => a.Id))}");
+    // Ultimate classification checked against this catalog: unknown IDs and numbers absent from the text.
+    var tagWarnings = new List<string>();
+    c.UltimateTags = UltimateTags.Load("config/augment-ultimate.json", c, tagWarnings);
+    foreach (var w in tagWarnings) Console.WriteLine("WARN: " + w);
+    var abilityAugments = c.Augments.Count(AbilityAugments.NeedsSlot);
+    Console.WriteLine($"Ultimate tags: {c.UltimateTags.Entries.Count} entries kept; {c.UltimateTags.Entries.Count(e => e.UltimateHaste is not null || e.AbilityHaste is not null)} with verified haste; " +
+        $"{abilityAugments} ability augments (某技能), {AbilityAugments.FixedSlotCount} with a fixed slot");
+    foreach (var g in c.Augments.Select(a => (a, t: c.UltimateTags.Evaluate(a, null))).Where(x => x.t is not null).GroupBy(x => x.t!.Rank).OrderBy(g => g.Key))
+        Console.WriteLine($"  rank {g.Key}: {string.Join("、", g.Select(x => x.a.Name(c.Data.PrimaryLocale)))}");
     if (args.Length >= 3 && args[1] == "--excerpt")
     {
         var ids = args[3..];
@@ -65,6 +74,11 @@ if (args.Length == 2 && args[0] == "--items")
     var dd = new DataDragon(downloader, CatalogStore.DefaultRoot);
     await dd.LoadAsync(realm, CancellationToken.None);
     var champ = dd.FindChampion(args[1]) ?? throw new ArgumentException("unknown champion");
+    var catalogForLinks = (await new CatalogStore(downloader, CatalogStore.DefaultRoot).LoadAsync(true, null, CancellationToken.None)).Catalog;
+    var linkWarnings = new List<string>();
+    dd.AugmentItems = AugmentItems.Load("config/augment-items.json", catalogForLinks, dd.CompletedItem, linkWarnings);
+    foreach (var w in linkWarnings) Console.WriteLine("WARN: " + w);
+    Console.WriteLine($"Augment item links: {dd.AugmentItems.Links.Count} kept");
     var pref = Preferences.Load("config/champion-preferences.json").FirstOrDefault(p => p.ChampionKey == champ.Key);
     var scored = ItemAdvisor.Score(dd.CompletedItems, champ.Tags, [], [], pref?.PreferredPlaystyle.StartsWith("ultimate") == true, [], champ.Key);
     Console.WriteLine($"{realm} {champ.Key} ({string.Join("/", champ.Tags)}) preference={pref?.PreferredPlaystyle ?? "none"}");

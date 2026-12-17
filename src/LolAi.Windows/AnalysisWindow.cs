@@ -686,11 +686,10 @@ internal sealed class AnalysisWindow : Window
             .Select(x => dd.FindChampion(x.Trim())).OfType<ChampionRef>().Select(x => new TeamMember(x.Key, x.Tags))];
         var owned = items.Text.Split([',', '，', ' '], StringSplitOptions.RemoveEmptyEntries)
             .Select(x => int.TryParse(x, out var id) ? id : 0).Where(id => id > 0).Select(dd.Item).ToArray();
-        var augments = session.Snapshot().Confirmed.Select(x => c.Get(x.Id)).OfType<AugmentEntry>()
-            .Select(a => new AugmentFact(a.Id, a.Name(c.Data.PrimaryLocale), a.Rarity.ToString(), a.Description, a.UnresolvedValues.Length == 0)).ToArray();
+        var augments = session.Snapshot().Confirmed.Where(x => c.Get(x.Id) is not null).Select(x => AbilityAugments.Fact(c, x.Id, null)).ToArray();
         var context = ItemAdvisor.BuildContext(c.Data.Patch, new ChampionFact(key, champ?.Name, ultimate), champ?.Tags ?? [],
             int.TryParse(level.Text, out var l) ? l : null, importedStats, Team(allies), Team(enemies), owned, augments,
-            services.Preferences.FirstOrDefault(p => p.ChampionKey.Equals(key, StringComparison.OrdinalIgnoreCase)), dd.CompletedItems);
+            services.Preferences.FirstOrDefault(p => p.ChampionKey.Equals(key, StringComparison.OrdinalIgnoreCase)), dd.CompletedItems, dd.AugmentItems);
         SetStatus("正在生成出装建议…");
         var result = await advisor.RecommendAsync(context, life.Token);
         if (result.Advice is not { } advice) { SetStatus(result.Message, Bad); return; }

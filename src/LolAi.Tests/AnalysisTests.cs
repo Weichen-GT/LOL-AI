@@ -115,6 +115,47 @@ internal static class AnalysisTests
             T.Check(AbilityAugments.Fact(cat, "Overloaded", null).Effect.Contains("某技能"), "unresolved stays 某技能");
         });
 
+        await T.Case("ultimate tags: config verified against catalog text, ranks, labels, rule ranking", async () =>
+        {
+            var cat = CatalogTests.Excerpt();
+            var warnings = new List<string>();
+            cat.UltimateTags = UltimateTags.Load("config/augment-ultimate.json", cat, warnings);
+            T.Check(warnings.All(w => w.Contains("不在当前目录")), "only entries outside the 12-entry excerpt skipped: " + string.Join("; ", warnings.Where(w => !w.Contains("不在当前目录"))));
+            T.Equal(30, cat.UltimateTags.Get("ARAM_StuckInHereWithMe")?.UltimateHaste, "+30 ultimate haste verified in text");
+            AugmentEntry A(string id) => cat.Get(id)!;
+            T.Equal(0, cat.UltimateTags.Evaluate(A("ARAM_UltimateRevolution"), null)!.Rank, "refresh: frequency");
+            T.Equal(0, cat.UltimateTags.Evaluate(A("ArcaneAxiom"), null)!.Rank, "refund: frequency");
+            T.Equal(1, cat.UltimateTags.Evaluate(A("ARAM_UltimateUnstoppable"), null)!.Rank, "cast effect");
+            T.Equal(5, cat.UltimateTags.Evaluate(A("ARAM_SkilledSniper"), null)!.Rank, "non-ultimate refund");
+            T.Check(cat.UltimateTags.Evaluate(A("ARAM_ItsCritical"), null) is null, "unrelated: no tag");
+            var titans = A("TitansPulse");   // ability augment (某技能), not in the file: effect if ultimate
+            T.Equal(3, cat.UltimateTags.Evaluate(titans, null)!.Rank, "unknown slot");
+            T.Equal(1, cat.UltimateTags.Evaluate(titans, new("R", "魔法水晶箭"))!.Rank, "on the ultimate");
+            T.Check(cat.UltimateTags.Evaluate(titans, new("W", "万箭齐发"))!.Label.Contains("不影响大招"), "on W: unrelated");
+            foreach (var id in new[] { "ARAM_UltimateRevolution", "ARAM_UltimateUnstoppable", "ARAM_SkilledSniper", "TitansPulse" })
+            {
+                var t = cat.UltimateTags.Evaluate(A(id), null)!;
+                T.Equal(t.Rank, UltimateTags.RankOf(t.Label), "label round-trips to rank: " + t.Label);
+            }
+
+            var bad = Path.Combine(Path.GetTempPath(), "lolai-tags-" + Guid.NewGuid().ToString("N") + ".json");
+            File.WriteAllText(bad, """{"schemaVersion":1,"entries":[{"id":"ARAM_StuckInHereWithMe","kind":"frequency","ultimateHaste":45,"note":"x"}]}""");
+            var w2 = new List<string>();
+            var stale = UltimateTags.Load(bad, cat, w2);
+            File.Delete(bad);
+            T.Check(stale.Get("ARAM_StuckInHereWithMe")!.UltimateHaste is null && w2.Single().Contains("45"), "number not in this patch's text: dropped with warning");
+
+            var fact = AbilityAugments.Fact(cat, "ARAM_StuckInHereWithMe", null);
+            T.Check(fact.UltimateHaste == 30 && fact.Ultimate!.StartsWith("提升大招频率"), "fact carries tag and haste");
+            var s = new AugmentSession(cat.Version, "Ashe", true);
+            s.ObserveOptions(1, ["ARAM_ItsCritical", "ARAM_SkilledSniper", "ARAM_UltimateUnstoppable", "ArcaneAxiom"]);
+            var ctx = AnalysisContext.Build(cat, s.Snapshot(), new("Ashe", "艾希", null), 9, [], [], [], Prefs[0], null);
+            T.Check(ctx.ToPromptJson().Contains("\"ultimate\":\"提升大招频率"), "label in the prompt");
+            var outcome = await new AugmentAnalyzer(new FakeAiProvider(), new()).AnalyzeAsync(ctx, default);
+            T.Check(outcome.Result!.Ranking.SequenceEqual(["ArcaneAxiom", "ARAM_UltimateUnstoppable", "ARAM_ItsCritical", "ARAM_SkilledSniper"]),
+                "rule ranking: frequency > effect > unrelated > excludes: " + string.Join(",", outcome.Result.Ranking));
+        });
+
         await T.Case("effect text: non-ultimate and cannot-use-ultimate are not ultimate synergy", () =>
         {
             T.Equal(UltimateRelation.Affects, EffectText.Ultimate(c.Get("ARAM_UltimateRevolution")!.Description), "revolution");

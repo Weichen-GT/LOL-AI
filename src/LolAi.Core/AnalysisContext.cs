@@ -29,7 +29,9 @@ public static class Preferences
     };
 }
 
-public sealed record AugmentFact(string Id, string Name, string Rarity, string Effect, bool EffectComplete, int? Round = null);
+// Ultimate: relation to the ultimate (config/augment-ultimate.json), with verified flat haste for projections.
+public sealed record AugmentFact(string Id, string Name, string Rarity, string Effect, bool EffectComplete, int? Round = null,
+    string? Ultimate = null, int UltimateHaste = 0, int AbilityHaste = 0);
 public sealed record ChampionFact(string Key, string? Name, UltimateInfo? Ultimate);
 
 // Immutable, de-identified offline analysis input. Contains no player names, Riot IDs or images.
@@ -92,9 +94,9 @@ public sealed record AnalysisContext(
         history = new
         {
             complete = HistoryComplete,
-            confirmed = Confirmed.Select(c => new { round = c.Round, id = c.Id, name = c.Name, effect = c.Effect, effectComplete = c.EffectComplete })
+            confirmed = Confirmed.Select(c => new { round = c.Round, id = c.Id, name = c.Name, effect = c.Effect, effectComplete = c.EffectComplete, ultimate = c.Ultimate })
         },
-        options = Options.Select(o => new { id = o.Id, name = o.Name, rarity = o.Rarity, effect = o.Effect, effectComplete = o.EffectComplete }),
+        options = Options.Select(o => new { id = o.Id, name = o.Name, rarity = o.Rarity, effect = o.Effect, effectComplete = o.EffectComplete, ultimate = o.Ultimate }),
         preference = PreferenceGuidance,
         notes = Notes
     }, Canonical);
