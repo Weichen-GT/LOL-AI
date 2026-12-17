@@ -108,6 +108,18 @@ public sealed partial class DataDragon(SafeDownloader downloader, string root)
 
     public ItemRef Item(int id) => items.TryGetValue(id, out var name) ? new(id, name, true) : new(id, null, false);
 
+    // Q/W/E/R names (client locale) from the champion detail file, used to resolve ability augments.
+    public async Task<ChampionAbility[]> AbilitiesAsync(string championKey, CancellationToken ct)
+    {
+        if (!champions.ContainsKey(championKey) || !KeyPattern().IsMatch(championKey)) return [];
+        using var doc = JsonDocument.Parse(await downloader.GetCachedAsync(
+            new(Cdn($"data/{Locale}/champion/{championKey}.json")), CachePath($"champion-{championKey}.json"), 1 << 22, ct));
+        var spells = doc.RootElement.GetProperty("data").GetProperty(championKey).GetProperty("spells");
+        string[] slots = ["Q", "W", "E", "R"];
+        return [.. spells.EnumerateArray().Take(4).Select((s, n) => new ChampionAbility(slots[n], s.TryGetProperty("name", out var nm) ? nm.GetString() ?? "" : ""))
+            .Where(a => a.Name.Length > 0)];
+    }
+
     public async Task<UltimateInfo?> UltimateAsync(string championKey, CancellationToken ct)
     {
         if (!champions.ContainsKey(championKey) || !KeyPattern().IsMatch(championKey)) return null;

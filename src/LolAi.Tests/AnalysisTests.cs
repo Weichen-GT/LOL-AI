@@ -91,6 +91,30 @@ internal static class AnalysisTests
             T.Check(Preferences.Guidance(Prefs[0]).Contains("终极技能急速与普通技能急速") && Preferences.Guidance(Prefs[0]).Contains("不承诺零冷却"), "haste distinction");
         });
 
+        await T.Case("ability augments: slot from card text, fixed slots, unknown stays 某技能", () =>
+        {
+            ChampionAbility[] ashe = [new("Q", "射手的专注"), new("W", "万箭齐发"), new("E", "鹰击长空"), new("R", "魔法水晶箭")];
+            AugmentEntry E(string id, string desc) => new(id, 1, new() { ["zh_my"] = id }, AugmentRarity.Gold, desc, true, [], null, []);
+            var overloaded = E("Overloaded", "使用其它技能会重置某技能的冷却时间。");
+            T.Equal("R", AbilityAugments.Resolve(overloaded, "超负荷 棱彩 使用其它技能会重置魔法 水晶箭的冷却时间。", ashe)?.Slot, "OCR spacing tolerated");
+            T.Check(AbilityAugments.Resolve(overloaded, "使用其它技能会重置某技能的冷却时间", ashe) is null, "no name on the card: unknown");
+            T.Check(AbilityAugments.Resolve(overloaded, "万箭齐发 和 鹰击长空", ashe) is null, "two names: ambiguous, unknown");
+            T.Check(AbilityAugments.FromCardText("冰川裂隙", [new("Q", "冰川"), new("R", "冰川裂隙")])?.Slot == "R", "longer name wins");
+            T.Equal("R", AbilityAugments.FromCardText("会重置魔氵去水晶箭的冷却时间", ashe)?.Slot, "OCR split character (法 → 氵去) tolerated");
+            T.Check(AbilityAugments.FromCardText("会重置魔法的冷却时间", ashe) is null, "too different: unknown");
+            T.Equal(2, AbilityAugments.SubstringDistance("魔法水晶箭", "重置魔氵去水晶箭的"), "substring edit distance");
+            T.Equal("Q", AbilityAugments.Resolve(E("ARAM_BreadAndButter", "你的某技能获得100技能加速。"), null, ashe)?.Slot, "Bread and Butter is Q (data value QAbilityHaste)");
+            T.Equal("E", AbilityAugments.Resolve(E("ARAM_BreadAndCheese", "你的某技能获得100技能加速。"), "", ashe)?.Slot, "Bread and Cheese is E");
+            T.Check(AbilityAugments.Resolve(E("ARAM_Deft", "获得60%攻击速度。"), "魔法水晶箭", ashe) is null, "not an ability augment");
+
+            var data = c.Data with { Augments = [.. c.Data.Augments, overloaded] };
+            var cat = new AugmentCatalog(data);
+            var slots = new Dictionary<string, ChampionAbility> { ["Overloaded"] = ashe[3] };
+            T.Equal("使用其它技能会重置终极技能（R「魔法水晶箭」）的冷却时间。", AbilityAugments.Fact(cat, "Overloaded", slots).Effect, "resolved for the prompt");
+            T.Equal(UltimateRelation.Affects, EffectText.Ultimate(AbilityAugments.Fact(cat, "Overloaded", slots).Effect), "resolved R reads as ultimate-related");
+            T.Check(AbilityAugments.Fact(cat, "Overloaded", null).Effect.Contains("某技能"), "unresolved stays 某技能");
+        });
+
         await T.Case("effect text: non-ultimate and cannot-use-ultimate are not ultimate synergy", () =>
         {
             T.Equal(UltimateRelation.Affects, EffectText.Ultimate(c.Get("ARAM_UltimateRevolution")!.Description), "revolution");

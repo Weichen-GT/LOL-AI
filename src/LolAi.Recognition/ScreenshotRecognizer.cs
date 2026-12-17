@@ -15,7 +15,8 @@ public enum IconCheck { NotChecked, Consistent, Inconclusive, Mismatch }
 public sealed record OcrSegment(string Text, PixelRect Bounds);
 
 public sealed record RecognizedCard(int Index, PixelRect TitleBounds, PixelRect IconBounds, string OcrText,
-    TitleMatch Match, IconCheck Icon, int? IconDistance, string? SuggestedId, CardStatus Status, string Source, string Note);
+    TitleMatch Match, IconCheck Icon, int? IconDistance, string? SuggestedId, CardStatus Status, string Source, string Note,
+    string Body = "");   // OCR text below the title in the same card column (description), for ability-augment slots
 
 public sealed record RecognitionReport(string FileName, int Width, int Height, RecognizedCard[] Cards, string[] Warnings,
     long TotalMs, long OcrMs, int OcrCalls)
@@ -85,13 +86,16 @@ public sealed class ScreenshotRecognizer
         var scale = Math.Clamp(TargetHeight / image.Height, 1.0, 3.0);
 
         var pixels = await image.GetPixelsAsync(scale, ct);
-        var candidates = Candidates(await OcrTiledAsync(pixels, scale, stats, ct), catalog);
+        var segments = await OcrTiledAsync(pixels, scale, stats, ct);
+        var candidates = Candidates(segments, catalog);
         PixelImage? enhanced = null;
         if (NeedsSecondPass(candidates, pixels.Width / scale))
         {
             // Second pass: suppress saturated icon pixels and stretch contrast (busy icons, dim text).
             enhanced = pixels.TextEmphasis();
-            candidates = Merge(candidates, Candidates(await OcrTiledAsync(enhanced, scale, stats, ct), catalog));
+            var more = await OcrTiledAsync(enhanced, scale, stats, ct);
+            segments.AddRange(more);
+            candidates = Merge(candidates, Candidates(more, catalog));
         }
         if (!candidates.Any(c => c.Match.IsConfident))
         {
@@ -100,9 +104,10 @@ public sealed class ScreenshotRecognizer
             for (var y = 0; y < pixels.Height - strip / 2; y += strip / 2)
             {
                 var band = new PixelRect(0, y, pixels.Width, Math.Min(strip, pixels.Height - y));
-                var found = await OcrTiledAsync(enhanced!.Crop(band), scale, stats, ct);
-                candidates = Merge(candidates, Candidates(found.Select(s => s with
-                    { Bounds = s.Bounds with { Y = s.Bounds.Y + (int)(y / scale) } }), catalog));
+                var found = (await OcrTiledAsync(enhanced!.Crop(band), scale, stats, ct)).Select(s => s with
+                    { Bounds = s.Bounds with { Y = s.Bounds.Y + (int)(y / scale) } }).ToList();
+                segments.AddRange(found);
+                candidates = Merge(candidates, Candidates(found, catalog));
             }
         }
 
@@ -119,7 +124,7 @@ public sealed class ScreenshotRecognizer
         var cards = new List<RecognizedCard>();
         var ordered = row.OrderBy(c => c.Bounds.X).ToArray();
         for (var i = 0; i < ordered.Length; i++)
-            cards.Add(await FinishAsync(i, ordered[i], ordered.Length, full, catalog, icons, ct));
+            cards.Add(await FinishAsync(i, ordered[i], ordered.Length, full, catalog, icons, ct) with { Body = BodyText(ordered, i, segments) });
         if (cards.Count == 0) warnings.Add("未检测到海克斯卡片标题。可框选标题区域重试，或手动选择。");
         if (cards.Count > AugmentSession.MaxOptions) warnings.Add($"检测到 {cards.Count} 个标题，超过最多的 {AugmentSession.MaxOptions} 张；请确认。");
         if (cards.Any(c => c.TitleBounds.Right >= image.Width - 2 || c.TitleBounds.X <= 1))
@@ -219,6 +224,20 @@ public sealed class ScreenshotRecognizer
         if (found.Length >= AugmentSession.MaxOptions || candidates.Count > found.Length) return candidates.Count > found.Length;
         var spacing = found.Zip(found.Skip(1), (a, b) => b - a).Average();
         return Math.Abs(found.Average() - imageWidth / 2) > spacing * 0.25;
+    }
+
+    // Text under a title within its card column (down to ~12 title heights), top to bottom; titles and
+    // duplicate reads of the same line from later passes are skipped.
+    static string BodyText(Candidate[] row, int i, List<OcrSegment> segments)
+    {
+        var t = row[i].Bounds;
+        var half = row.Length > 1 ? row.Zip(row.Skip(1), (a, b) => b.Bounds.CenterX - a.Bounds.CenterX).Min() / 2.0 : Math.Max(t.Width * 2.0, t.Height * 6.0);
+        var bottom = t.Bottom + t.Height * 12;
+        var kept = new List<OcrSegment>();
+        foreach (var s in segments.Where(s => s.Bounds.Y >= t.Bottom - t.Height * 0.2 && s.Bounds.Y < bottom &&
+                     Math.Abs(s.Bounds.CenterX - t.CenterX) < half && !row.Any(r => Overlaps(r.Bounds, s.Bounds))))
+            if (!kept.Any(k => Overlaps(k.Bounds, s.Bounds))) kept.Add(s);
+        return string.Join(" ", kept.OrderBy(s => s.Bounds.Y).ThenBy(s => s.Bounds.X).Select(s => s.Text));
     }
 
     static List<Candidate> Candidates(IEnumerable<OcrSegment> segments, AugmentCatalog catalog) =>

@@ -46,6 +46,10 @@ public sealed class LiveController(ILiveSource source, ILiveView view, Screensho
 {
     readonly LiveAugmentTracker tracker = new();
     readonly Dictionary<string, UltimateInfo?> ultimates = new();
+    readonly Dictionary<string, ChampionAbility[]> abilities = new();
+    // Ability augments: the champion ability each one acts on, read from the card text (this game only).
+    readonly Dictionary<string, ChampionAbility> abilitySlots = new(StringComparer.Ordinal);
+    public IReadOnlyDictionary<string, ChampionAbility> AbilitySlots => abilitySlots;
     GameSession? game;
     DateTimeOffset lastGamePoll = DateTimeOffset.MinValue, lastRecognize = DateTimeOffset.MinValue;
     double lastGameTime;
@@ -127,6 +131,7 @@ public sealed class LiveController(ILiveSource source, ILiveView view, Screensho
         if (inBand.Length < options.MinCards) report = report with { Cards = [] };
         else if (inBand.Length != report.Cards.Length) report = report with { Cards = inBand };
         var confident = report.Cards.Where(c => c.Status == CardStatus.Recognized && c.Match.Single is not null).Select(c => c.Match.Single!.Id).ToArray();
+        await ResolveAbilitySlotsAsync(report.Cards, ct);
         var partial = report.Cards.Length > 0 && confident.Length != report.Cards.Length;
         var distinct = confident.Distinct(StringComparer.Ordinal).Count() == confident.Length;
         var ev = tracker.Observe(report.Cards.Length == 0 ? null : distinct ? confident : null, partial || !distinct);
@@ -134,6 +139,22 @@ public sealed class LiveController(ILiveSource source, ILiveView view, Screensho
         warnings = partial ? ["有卡片未能确定识别，等待下一帧…"] : [];
         HandleEvent(ev, ct);
         Publish(frame);
+    }
+
+    async Task ResolveAbilitySlotsAsync(RecognizedCard[] cards, CancellationToken ct)
+    {
+        if (Session is not { } session || dataDragon is null) return;
+        var pending = cards.Where(c => c.Status == CardStatus.Recognized && c.Match.Single is { } a &&
+            AbilityAugments.NeedsSlot(a) && !abilitySlots.ContainsKey(a.Id)).ToArray();
+        if (pending.Length == 0) return;
+        var key = session.ChampionKey;
+        if (!abilities.TryGetValue(key, out var list))
+        {
+            try { list = await dataDragon.AbilitiesAsync(key, ct); } catch (Exception) when (!ct.IsCancellationRequested) { list = []; }
+            abilities[key] = list;
+        }
+        foreach (var c in pending)
+            if (AbilityAugments.Resolve(c.Match.Single!, c.Body, list) is { } ability) abilitySlots[c.Match.Single!.Id] = ability;
     }
 
     void OnGame(GameSession next)
@@ -147,6 +168,7 @@ public sealed class LiveController(ILiveSource source, ILiveView view, Screensho
         if (newGame)
         {
             Session = new AugmentSession(catalog.Version, key, startedFromFirstRound: next.GameTime < 90);
+            abilitySlots.Clear();
             tracker.Reset();
             analysisCts?.Cancel();
             outcome = null;
@@ -243,7 +265,7 @@ public sealed class LiveController(ILiveSource source, ILiveView view, Screensho
         var items = self.ItemIds.Select(id => dataDragon?.Item(id) ?? new ItemRef(id, null, false));
         return AnalysisContext.Build(catalog, session.Snapshot(), new ChampionFact(key, champ?.Name, ult), g.SelfLevel is >= 1 and <= 30 ? g.SelfLevel : null,
             g.Allies.Select(p => p.ChampionKey), g.Enemies.Select(p => p.ChampionKey), items, pref, null, g.SelfStats,
-            g.UltimateRank is >= 0 and <= 3 ? g.UltimateRank : null);
+            g.UltimateRank is >= 0 and <= 3 ? g.UltimateRank : null, abilitySlots);
     }
 
     // Hotkey (Alt+Shift+I): refresh item advice now even if nothing changed.
@@ -277,8 +299,8 @@ public sealed class LiveController(ILiveSource source, ILiveView view, Screensho
             }
             TeamMember Member(Player p) => new(p.ChampionKey, dataDragon!.FindChampion(p.ChampionKey)?.Tags ?? []);
             var champ = dataDragon!.FindChampion(championKey);
-            var augments = snap.Confirmed.Select(c => catalog.Get(c.Id)).OfType<AugmentEntry>()
-                .Select(a => new AugmentFact(a.Id, a.Name(catalog.Data.PrimaryLocale), a.Rarity.ToString(), a.Description, a.UnresolvedValues.Length == 0)).ToArray();
+            var augments = snap.Confirmed.Where(c => catalog.Get(c.Id) is not null)
+                .Select(c => AbilityAugments.Fact(catalog, c.Id, abilitySlots)).ToArray();
             var context = ItemAdvisor.BuildContext(catalog.Data.Patch, new ChampionFact(championKey, champ?.Name, ult), champ?.Tags ?? [],
                 g.SelfLevel, g.SelfStats, [.. g.Allies.Select(Member)], [.. g.Enemies.Select(Member)],
                 [.. g.Self!.ItemIds.Select(dataDragon.Item)], augments,

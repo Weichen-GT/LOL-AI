@@ -125,7 +125,8 @@ public sealed record AnalysisContext(
 
     public static AnalysisContext Build(AugmentCatalog catalog, AugmentSnapshot snapshot, ChampionFact champion,
         int? level, IEnumerable<string> allies, IEnumerable<string> enemies, IEnumerable<ItemRef> items,
-        ChampionPreference? preference, string? notes, ChampionStats? stats = null, int? ultimateRank = null)
+        ChampionPreference? preference, string? notes, ChampionStats? stats = null, int? ultimateRank = null,
+        IReadOnlyDictionary<string, ChampionAbility>? abilitySlots = null)
     {
         if (ultimateRank is < 0 or > 3) throw new ArgumentOutOfRangeException(nameof(ultimateRank));
         if (snapshot.CatalogVersion != catalog.Version) throw new InvalidOperationException("Session and catalog versions differ.");
@@ -134,12 +135,7 @@ public sealed record AnalysisContext(
         if (level is < 1 or > 30) throw new ArgumentOutOfRangeException(nameof(level));
         notes = string.IsNullOrWhiteSpace(notes) ? null : notes.Trim();
         if (notes?.Length > MaxNotesLength) notes = notes[..MaxNotesLength];
-        AugmentFact Fact(string id, int? r = null)
-        {
-            var a = catalog.Get(id) ?? throw new InvalidOperationException($"Unknown augment ID: {id}");
-            return new(a.Id, a.Name(catalog.Data.PrimaryLocale), a.Rarity.ToString(),
-                a.EffectKnown ? a.Description : "效果未知", a.EffectKnown && a.UnresolvedValues.Length == 0, r);
-        }
+        AugmentFact Fact(string id, int? r = null) => AbilityAugments.Fact(catalog, id, abilitySlots, r);
         if (Preferences.UltimatePriority(preference)) enemies = [];   // owner decision: ignore the enemy team
         return new(catalog.Version, catalog.Data.Mode, round, snapshot.Revision, champion, level,
             [.. allies.Where(s => !string.IsNullOrWhiteSpace(s)).Select(s => s.Trim()).Distinct()],
