@@ -8,7 +8,7 @@ permissions:
 jobs:
   build:
     runs-on: windows-latest
-    timeout-minutes: 10
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-dotnet@v4
@@ -17,5 +17,29 @@ jobs:
       - run: dotnet build src/LolAi.Windows/LolAi.Windows.csproj --configuration Release
       - run: dotnet build src/LolAi.AiProbe/LolAi.AiProbe.csproj --configuration Release
       - run: dotnet run --project src/LolAi.Probe --configuration Release -- --self-test
-      - run: dotnet build src/LolAi.OcrProbe/LolAi.OcrProbe.csproj --configuration Release
       - run: dotnet run --project src/LolAi.OcrProbe --configuration Release -- --self-test
+      # Optional: real Chinese OCR tests run only if the runner can install the zh-CN OCR capability;
+      # otherwise they are reported as SKIP (not as passed).
+      - name: Install Simplified Chinese OCR capability (best effort)
+        continue-on-error: true
+        timeout-minutes: 10
+        shell: powershell
+        run: |
+          Add-WindowsCapability -Online -Name "Language.OCR~~~zh-CN~0.0.1.0"
+          dotnet run --project src/LolAi.OcrProbe --configuration Release -- --languages
+      # Unit, integration and synthetic-screenshot OCR tests. Fake providers only; no API key, no network AI.
+      - run: dotnet run --project src/LolAi.Tests --configuration Release
+      # Drives the real WPF window: demo scenario, fake analysis, cache hit, choice recording.
+      - name: UI smoke test
+        shell: powershell
+        run: |
+          $out = Join-Path $env:RUNNER_TEMP "lolai-smoke.png"
+          $p = Start-Process -FilePath "src/LolAi.Windows/bin/Release/net10.0-windows10.0.19041.0/LolAi.Windows.exe" -ArgumentList "--smoke-test", $out -Wait -PassThru
+          Get-Content ([IO.Path]::ChangeExtension($out, ".txt"))
+          exit $p.ExitCode
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ui-smoke
+          path: ${{ runner.temp }}/lolai-smoke.*
+          if-no-files-found: ignore

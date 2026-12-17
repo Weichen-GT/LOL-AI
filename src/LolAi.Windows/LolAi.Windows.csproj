@@ -1,12 +1,18 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
-    <TargetFramework>net10.0-windows</TargetFramework>
+    <TargetFramework>net10.0-windows10.0.19041.0</TargetFramework>
     <UseWPF>true</UseWPF>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../LolAi.Core/LolAi.Core.csproj" />
+    <ProjectReference Include="../LolAi.Recognition/LolAi.Recognition.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <None Include="../../config/champion-preferences.json" Link="config/champion-preferences.json" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="../../config/ocr-fixtures/*.json" Link="config/ocr-fixtures/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="../../config/catalog-excerpts/*.json" Link="config/catalog-excerpts/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>

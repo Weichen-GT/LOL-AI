@@ -55,11 +55,33 @@ public sealed class AugmentSession
         return true;
     }
 
+    // Manually recorded earlier choice (e.g. read from a scoreboard or the user's memory).
+    // Only rounds before the open round may be entered; an existing entry must be removed first.
+    public bool ConfirmManual(int round, string id)
+    {
+        if (round < 1 || string.IsNullOrWhiteSpace(id) || confirmed.ContainsKey(round) ||
+            (openRound is int current && round >= current) || confirmed.ContainsValue(id))
+            return false;
+        confirmed.Add(round, id);
+        revision++;
+        return true;
+    }
+
+    // Manual correction of a wrongly recorded choice; history becomes incomplete until re-entered.
+    public bool RemoveConfirmed(int round)
+    {
+        if (!confirmed.Remove(round)) return false;
+        revision++;
+        return true;
+    }
+
     public AugmentSnapshot Snapshot()
     {
         var last = Math.Max(openRound ?? 0, confirmed.Count == 0 ? 0 : confirmed.Keys.Max());
         var required = openRound.HasValue ? last - 1 : last;
-        var complete = startedFromFirstRound && confirmed.Count == required &&
+        // Complete only when every earlier round is confirmed; a late start counts only once the
+        // user has explicitly entered the earlier rounds. Unknown choices are never invented.
+        var complete = (startedFromFirstRound || required > 0) && confirmed.Count == required &&
             confirmed.Keys.Select((r, i) => r == i + 1).All(x => x);
         return new(CatalogVersion, ChampionKey, complete,
             confirmed.Select(x => new AugmentChoice(x.Key, x.Value)).ToArray(),

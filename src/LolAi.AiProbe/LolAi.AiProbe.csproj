@@ -5,4 +5,5 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
   </PropertyGroup>
+  <ItemGroup><ProjectReference Include="../LolAi.Core/LolAi.Core.csproj" /></ItemGroup>
 </Project>

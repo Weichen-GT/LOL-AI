@@ -25,6 +25,36 @@ if (args.Contains("--self-test"))
     return 0;
 }
 
+if (args.Length >= 1 && args[0] == "--catalog")
+{
+    // Builds (or loads cached) the patch-pinned Mayhem catalog under LocalAppData/LolAi.
+    // Optional: --excerpt <out.json> <id>... writes a small verified excerpt for offline tests.
+    Console.OutputEncoding = System.Text.Encoding.UTF8;
+    using var http = SafeDownloader.CreateClient();
+    var store = new CatalogStore(new SafeDownloader(http), CatalogStore.DefaultRoot);
+    var load = await store.LoadAsync(true, new Progress<string>(Console.WriteLine), CancellationToken.None);
+    var c = load.Catalog;
+    foreach (var w in load.Warnings) Console.WriteLine("WARN: " + w);
+    Console.WriteLine($"Catalog {c.Version} | content {c.Data.ContentVersion} | realm {load.RealmVersion} | {c.Augments.Count} augments | cached={load.FromCache}");
+    Console.WriteLine($"Effects known: {c.Augments.Count(a => a.EffectKnown)}; fully resolved: {c.Augments.Count(a => a.EffectKnown && a.UnresolvedValues.Length == 0)}");
+    foreach (var n in c.Data.Notes) Console.WriteLine("NOTE: " + n);
+    var dupes = c.Augments.GroupBy(a => TextNormalizer.Title(a.Name(c.Data.PrimaryLocale))).Where(g => g.Count() > 1);
+    foreach (var g in dupes) Console.WriteLine($"Duplicate title {g.First().Name(c.Data.PrimaryLocale)}: {string.Join(", ", g.Select(a => a.Id))}");
+    if (args.Length >= 3 && args[1] == "--excerpt")
+    {
+        var ids = args[3..];
+        var picked = ids.Select(id => c.Get(id) ?? throw new ArgumentException($"Unknown ID {id}")).ToArray();
+        var excerpt = new AugmentCatalog(c.Data with
+        {
+            Notes = [.. c.Data.Notes, $"Excerpt of {picked.Length} entries for offline regression tests; not a complete catalog."],
+            Augments = picked
+        });
+        File.WriteAllText(args[2], excerpt.Serialize() + Environment.NewLine);
+        Console.WriteLine($"Wrote excerpt with {picked.Length} entries to {args[2]}");
+    }
+    return 0;
+}
+
 var diagnostic = args.Contains("--local-diagnostic");
 try
 {
