@@ -26,7 +26,7 @@ public sealed record LiveCard(string Id, string Name, AugmentRarity Rarity, int?
 
 public sealed record LiveViewState(bool Visible, PixelRect? GameRect, string Header, string Status, LiveCard[] Cards,
     string? Recommendation, string? Basis, string[] Warnings, bool Busy, int? Round,
-    ItemPick[]? Items = null, string? ItemStatus = null);
+    ItemPick[]? Items = null, string? ItemStatus = null, string? Usage = null);
 
 // MinCards and the vertical band guard against HUD text (tooltips, scoreboard) that happens to
 // match an augment title: the selection screen shows several cards across the middle of the window.
@@ -62,6 +62,8 @@ public sealed class LiveController(ILiveSource source, ILiveView view, Screensho
     (int Round, string[] Options, DateTimeOffset At)? lastAuto;
     static readonly TimeSpan ClickToClose = TimeSpan.FromSeconds(8), CorrectionWindow = TimeSpan.FromSeconds(90);
     DateTimeOffset clock;
+    DateTimeOffset lastItemRefresh = DateTimeOffset.MinValue;
+    static readonly TimeSpan ItemRefreshInterval = TimeSpan.FromSeconds(90);
     // Item advice: refreshed when enemies, completed items or confirmed augments change, or on request.
     string? itemKey;
     ItemAdvice? itemAdvice;
@@ -255,6 +257,9 @@ public sealed class LiveController(ILiveSource source, ILiveView view, Screensho
         var key = string.Join("|", string.Join(",", game.Enemies.Select(e => e.ChampionKey).Order(StringComparer.Ordinal)),
             string.Join(",", owned), string.Join(",", snap.Confirmed.Select(c => c.Id)));
         if (!force && key == itemKey) return;
+        var augmentsChanged = itemKey is null || !itemKey.EndsWith("|" + string.Join(",", snap.Confirmed.Select(c => c.Id)), StringComparison.Ordinal);
+        if (!force && !augmentsChanged && clock - lastItemRefresh < ItemRefreshInterval) return;   // retried on a later tick
+        lastItemRefresh = clock;
         itemKey = key;
         itemStatus = "出装建议生成中…";
         var g = game;
@@ -363,7 +368,15 @@ public sealed class LiveController(ILiveSource source, ILiveView view, Screensho
             (game?.SelfLevel is int lvl ? $" Lv{lvl}" : "") + (snap is null ? "" : $" · 已记录 {snap.Confirmed.Length} 个海克斯" + (snap.HistoryComplete ? "" : "（不完整）"));
         var extra = outcome?.Result?.Warnings ?? [];
         view.Update(new(frame is { Foreground: true } && Session is not null, frame?.ScreenRect, header, status, cards,
-            recommendation, basis, [.. warnings, .. extra], busy, snap?.OpenRound, itemAdvice?.Picks, itemStatus));
+            recommendation, basis, [.. warnings, .. extra], busy, snap?.OpenRound, itemAdvice?.Picks, itemStatus, UsageSummary()));
+    }
+
+    public string UsageSummary()
+    {
+        var a = analyzer.SessionUsage;
+        var i = itemAdvisor?.SessionUsage ?? AiUsage.Zero;
+        var calls = analyzer.CallsThisSession + (itemAdvisor?.CallsThisSession ?? 0);
+        return $"AI 请求 {calls} 次（海克斯 {analyzer.CallsThisSession}，出装 {itemAdvisor?.CallsThisSession ?? 0}）· 输入 {a.InputTokens + i.InputTokens} · 输出 {a.OutputTokens + i.OutputTokens} tokens";
     }
 
     // 32x18 grayscale thumbnail packed as luminance values, for cheap change detection.

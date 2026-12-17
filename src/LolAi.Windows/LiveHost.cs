@@ -40,7 +40,7 @@ internal sealed class LiveHost : IDisposable
         source = new LiveWindowSource(client, () => handle);
         var view = new MirrorView(overlay, state => Status?.Invoke(
             $"{state.Header} · {state.Status}" + (source.LastError is { } err ? "\n" + err : "") +
-            (state.Recommendation is null ? "" : $"\n推荐：{state.Recommendation}")));
+            (state.Recommendation is null ? "" : $"\n推荐：{state.Recommendation}") + (state.Usage is null ? "" : "\n" + state.Usage)));
         controller = new LiveController(source, view, recognizer, catalog, analyzer, services.ChampionsLoaded ? services.DataDragon : null,
             services.Preferences, services.AugmentIconPixelsAsync, new LiveOptions(), items);
         overlay.PickRequested += index =>
@@ -95,7 +95,7 @@ internal sealed class LiveHost : IDisposable
             overlay.Update(state);
             mirror(state);
             var line = $"visible={state.Visible} rect={state.GameRect} round={state.Round} cards={string.Join(",", state.Cards.Select(c => c.Id))} " +
-                $"rec={state.Recommendation} items={string.Join(",", (state.Items ?? []).Select(i => i.Id))} status={state.Status} {state.ItemStatus}";
+                $"rec={state.Recommendation} items={string.Join(",", (state.Items ?? []).Select(i => i.Id))} status={state.Status} {state.ItemStatus} | {state.Usage}";
             if (line == lastLine) return;
             lastLine = line;
             try
