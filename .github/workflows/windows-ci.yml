@@ -32,7 +32,8 @@ jobs:
           if (-not $p.WaitForExit(180000)) { $p.Kill(); Write-Output "::error::UI smoke test timed out"; exit 1 }
           $log = [IO.Path]::ChangeExtension($out, ".txt")
           if (-not (Test-Path $log)) { Write-Output "::error::UI smoke test produced no log (exit $($p.ExitCode))"; exit 1 }
-          Get-Content $log | ForEach-Object { if ($_ -match '^(FAIL|ERROR)') { Write-Output "::error::$_" } else { Write-Output $_ } }
+          Get-Content $log -Encoding UTF8 | ForEach-Object { if ($_ -match '^(FAIL|ERROR)') { Write-Output "::error::$_" } else { Write-Output "::notice::$_" } }
+          Write-Output "::notice::UI smoke exit code $($p.ExitCode)"
           exit $p.ExitCode
       - uses: actions/upload-artifact@v4
         if: always()
