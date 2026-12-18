@@ -30,6 +30,6 @@ These are test inputs, not hardcoded screen coordinates. Actual client bounds an
 3. Confirm the captured region excludes other windows and overlay pixels.
 4. Test alt-tab, minimize, resolution changes and a second display scaling configuration.
 5. Obtain a full augment-selection screenshot from a recorded or permitted test session, then calibrate recognition and validate Simplified Chinese names against the NA client.
-6. Keep personalized live decision instructions disabled pending policy confirmation.
+6. Show live recommendations only in the click-through overlay; never send input to the game.
 
 Current status: configuration documented; runtime capture, positioning and OCR still require implementation and Windows testing.

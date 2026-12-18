@@ -1,6 +1,6 @@
 # Local API diagnostic observations
 
-A Windows NA Mayhem diagnostic succeeded with the explicit one-shot loopback diagnostic flag. This is a connectivity test, not authorization to enable live personalized advice.
+A Windows NA Mayhem diagnostic succeeded with the explicit one-shot loopback diagnostic flag. 
 
 - Observed gameMode: KIWI; Map12; mapNumber 12.
 - All ten champions, team assignment, active-player identity matching, gold, time and item IDs were read successfully.
@@ -10,4 +10,4 @@ A Windows NA Mayhem diagnostic succeeded with the explicit one-shot loopback dia
 - Do not retain account identifiers or raw responses. The full diagnostic data stays local.
 - Normal TLS validation still needs verification before routine operation.
 
-No live AI decision features are enabled.
+Live features (in scope since 2026-12-16) will use only these public localhost fields.

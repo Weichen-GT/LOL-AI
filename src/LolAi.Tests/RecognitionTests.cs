@@ -49,6 +49,8 @@ internal static class RecognitionTests
                 new("1280x720 three cards", new(1280, 720, [.. three.Select(id => Card(id))]), three),
                 new("716x855 two cards (fixture-sized)", new(716, 855, [Card(three[0]), Card(three[1])], CardScale: 1.15), [three[0], three[1]]),
                 new("one card", new(1920, 1080, [Card("ARAM_CelestialBody")]), ["ARAM_CelestialBody"]),
+                new("four cards 1920x1080", new(1920, 1080, [.. three.Select(id => Card(id)), Card("ARAM_ItsCritical")]), [.. three, "ARAM_ItsCritical"]),
+                new("four cards 2560x1080", new(2560, 1080, [.. three.Select(id => Card(id)), Card("ARAM_WithHaste")]), [.. three, "ARAM_WithHaste"]),
                 new("JPEG input", new(1920, 1080, [.. three.Select(id => Card(id))], Format: "jpg"), three),
                 new("low contrast", new(1920, 1080, [.. three.Select(id => Card(id))], Contrast: 0.35), three),
                 new("rerolled options", new(1920, 1080, [Card("ARAM_ItsCritical"), Card("ARAM_WithHaste"), Card("ARAM_ThreadtheNeedle")]),
@@ -58,6 +60,20 @@ internal static class RecognitionTests
                 new("right card clipped: no inferred card", new(1920, 1080, [.. three.Select(id => Card(id))], ClipRight: 0.36), [three[0], three[1]]),
                 new("non-card screenshot", new(1920, 1080, [], NoiseText: ["设置 视频 声音 界面", "分辨率 2560 x 1080 无边界模式", "按 Esc 返回游戏 以及其他终极技能说明"]), []),
             };
+
+            await T.Case("ocr: card description text is kept per card (ability-augment slot)", async () =>
+            {
+                var spec = new SyntheticScreens.Spec(2560, 1080, [
+                    new(c.DisplayName(three[0]), "使用其它技能会重置魔法水晶箭的冷却时间。", three[0]),
+                    new(c.DisplayName(three[1]), "获得60%攻击速度。", three[1]),
+                    new(c.DisplayName(three[2]), "你的万箭齐发获得100技能加速。", three[2])]);
+                var report = await recognizer.RecognizeAsync(SyntheticScreens.Render(spec, dir, "bodies"), c, null, default);
+                T.Equal(3, report.Cards.Length, "three cards");
+                ChampionAbility[] ashe = [new("Q", "射手的专注"), new("W", "万箭齐发"), new("E", "鹰击长空"), new("R", "魔法水晶箭")];
+                T.Equal("R", AbilityAugments.FromCardText(report.Cards[0].Body, ashe)?.Slot, "card 1 body: " + report.Cards[0].Body);
+                T.Check(AbilityAugments.FromCardText(report.Cards[1].Body, ashe) is null, "card 2 names no ability: " + report.Cards[1].Body);
+                T.Equal("W", AbilityAugments.FromCardText(report.Cards[2].Body, ashe)?.Slot, "card 3 body: " + report.Cards[2].Body);
+            });
 
             var exact = 0;
             var expected = 0;

@@ -18,25 +18,20 @@ jobs:
       - run: dotnet build src/LolAi.AiProbe/LolAi.AiProbe.csproj --configuration Release
       - run: dotnet run --project src/LolAi.Probe --configuration Release -- --self-test
       - run: dotnet run --project src/LolAi.OcrProbe --configuration Release -- --self-test
-      # Optional: real Chinese OCR tests run only if the runner can install the zh-CN OCR capability;
-      # otherwise they are reported as SKIP (not as passed).
-      - name: Install Simplified Chinese OCR capability (best effort)
-        continue-on-error: true
-        timeout-minutes: 10
-        shell: powershell
-        run: |
-          Add-WindowsCapability -Online -Name "Language.OCR~~~zh-CN~0.0.1.0"
-          dotnet run --project src/LolAi.OcrProbe --configuration Release -- --languages
+      # Chinese OCR is not installable on hosted runners within a reasonable time (capability install
+      # timed out at 10 min), so OCR-dependent tests report SKIP here and are verified on Windows locally.
       # Unit, integration and synthetic-screenshot OCR tests. Fake providers only; no API key, no network AI.
       - run: dotnet run --project src/LolAi.Tests --configuration Release
-      # Drives the real WPF window: demo scenario, fake analysis, cache hit, choice recording.
-      - name: UI smoke test
+      # Renders the real live overlay panel (sample state) to a PNG: WPF startup, layout and rendering.
+      - name: UI smoke test (live overlay preview)
         shell: powershell
         run: |
           $out = Join-Path $env:RUNNER_TEMP "lolai-smoke.png"
-          $p = Start-Process -FilePath "src/LolAi.Windows/bin/Release/net10.0-windows10.0.19041.0/LolAi.Windows.exe" -ArgumentList "--smoke-test", $out -Wait -PassThru
-          Get-Content ([IO.Path]::ChangeExtension($out, ".txt"))
-          exit $p.ExitCode
+          $p = Start-Process -FilePath "src/LolAi.Windows/bin/Release/net10.0-windows10.0.19041.0/LolAi.Windows.exe" -ArgumentList "--overlay-preview", $out -PassThru
+          $handle = $p.Handle   # ensures ExitCode is available after exit
+          if (-not $p.WaitForExit(120000)) { $p.Kill(); Write-Output "::error::overlay preview timed out"; exit 1 }
+          if ($p.ExitCode -ne 0 -or -not (Test-Path $out) -or (Get-Item $out).Length -lt 10000) { Write-Output "::error::overlay preview failed (exit $($p.ExitCode))"; exit 1 }
+          Write-Output "::notice::overlay preview rendered ($((Get-Item $out).Length) bytes)"
       - uses: actions/upload-artifact@v4
         if: always()
         with:

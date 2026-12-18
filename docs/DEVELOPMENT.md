@@ -4,7 +4,7 @@
 Install the .NET 10 SDK from https://dotnet.microsoft.com/download/dotnet/10.0. Then, from a PowerShell terminal in the repository root:
 
 ```powershell
-dotnet run --project src/LolAi.Windows          # offline analysis app (primary)
+dotnet run --project src/LolAi.Windows          # live helper + overlay
 dotnet run --project src/LolAi.Tests            # test suite
 ```
 
@@ -14,7 +14,7 @@ dotnet run --project src/LolAi.Tests            # test suite
 | --- | --- | --- |
 | `LolAi.Core` | net10.0 | Catalog builder/store, safe downloader, Data Dragon names, session, analysis context, AI providers/analyzer, pixel utilities, Live Client parser |
 | `LolAi.Recognition` | net10.0-windows10.0.19041.0 | Windows OCR screenshot recognizer, fixture loader, image decoding |
-| `LolAi.Windows` | WPF | Offline analysis window (default), `--overlay` static demo, `--smoke-test` |
+| `LolAi.Windows` | WPF | Live helper window + top-right overlay (default), `--overlay-preview` render check, `--fake-game` stand-in window |
 | `LolAi.Tests` | WPF console | Dependency-free test harness, including synthetic screenshot rendering |
 | `LolAi.Probe` | net10.0 | Live Client parser self-test, `--catalog`, Practice Tool diagnostic |
 | `LolAi.OcrProbe` / `LolAi.AiProbe` | CLI | Recognition report on a local image / one synthetic OpenAI request |
@@ -28,7 +28,7 @@ dotnet run --project src/LolAi.Tests            # test suite
 - **OpenAI errors**: see docs/AI_SETUP.md. 401 means the key, 403/404 the model or project, and 429 quota or rate limits. An incomplete response means the output token limit.
 - **Missing SDK**: `dotnet --version` must report 10.x.
 
-## Local API diagnostic (separate; not used by the offline app)
+## Local API diagnostic (separate)
 In Practice Tool only, run:
 ```powershell
 dotnet run --project src/LolAi.Probe
@@ -38,7 +38,7 @@ This makes a single local HTTPS request to port 2999. It prints only the mode, t
 ## Next milestones
 1. Verify OCR on real full-resolution selection screenshots and the original 716x855 fixture; add calibrated fixtures for any failures.
 2. Run one real OpenAI request and record usage and cost.
-3. Static reference overlay: track the game window bounds/DPI, hide when not applicable. Only after the policy review.
+3. Live overlay: track the game window bounds/DPI, auto-detect the augment screen, show augment and item recommendations (TODO.md P0.5).
 4. P1: self-contained win-x64 publish and release instructions.
 
 ## References

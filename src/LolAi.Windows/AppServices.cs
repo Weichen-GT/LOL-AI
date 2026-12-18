@@ -6,7 +6,7 @@ using LolAi.Recognition;
 
 namespace LolAi.Windows;
 
-// Long-lived services for the offline analysis window. Network use is limited to pinned
+// Long-lived services for the live helper. Network use is limited to pinned
 // Data Dragon/CommunityDragon downloads and, only after explicit opt-in, the OpenAI API.
 internal sealed class AppServices : IDisposable
 {
@@ -24,8 +24,9 @@ internal sealed class AppServices : IDisposable
     public string? RecognizerError { get; private set; }
     public AugmentAnalyzer DemoAnalyzer { get; }
     public AugmentAnalyzer? OpenAiAnalyzer { get; }
+    public ItemAdvisor DemoItems { get; }
+    public ItemAdvisor? OpenAiItems { get; }
     public OpenAiOptions? OpenAi { get; }
-    public AiPricing? Pricing { get; } = AiPricing.FromEnvironment();
 
     public AppServices()
     {
@@ -36,7 +37,13 @@ internal sealed class AppServices : IDisposable
         var options = AnalyzerOptions.FromEnvironment();
         DemoAnalyzer = new AugmentAnalyzer(new FakeAiProvider(), options with { MaxCallsPerSession = 1000 });
         OpenAi = OpenAiOptions.FromEnvironment();
-        if (OpenAi is not null) OpenAiAnalyzer = new AugmentAnalyzer(new OpenAiResponsesProvider(aiHttp, OpenAi), options);
+        DemoItems = new ItemAdvisor(new FakeAiProvider(), 1000);
+        if (OpenAi is not null)
+        {
+            var provider = new OpenAiResponsesProvider(aiHttp, OpenAi);
+            OpenAiAnalyzer = new AugmentAnalyzer(provider, options);
+            OpenAiItems = new ItemAdvisor(provider, Math.Max(1, options.MaxCallsPerSession / 2 + 2));
+        }
     }
 
     public void InitRecognizer()
@@ -65,9 +72,51 @@ internal sealed class AppServices : IDisposable
         }
         try
         {
+            var tagWarnings = new List<string>();
+            Catalog!.UltimateTags = UltimateTags.Load(Path.Combine(ConfigDirectory, "augment-ultimate.json"), Catalog, tagWarnings);
+            // An excerpt lacks most entries: only number mismatches are worth showing then.
+            warnings.AddRange(CatalogIsExcerpt ? tagWarnings.Where(w => !w.Contains("不在当前目录")) : tagWarnings);
+        }
+        catch (Exception e) when (e is IOException or InvalidDataException or System.Text.Json.JsonException)
+        {
+            warnings.Add($"大招分类文件无法读取（{e.Message}）；不使用大招分类。");
+        }
+        try
+        {
+            var comboWarnings = new List<string>();
+            Catalog!.Combos = ChampionCombos.Load(Path.Combine(ConfigDirectory, "champion-combos.json"), Catalog, comboWarnings);
+            warnings.AddRange(CatalogIsExcerpt ? comboWarnings.Where(w => !w.Contains("不在当前目录")) : comboWarnings);
+        }
+        catch (Exception e) when (e is IOException or InvalidDataException or System.Text.Json.JsonException)
+        {
+            warnings.Add($"英雄组合文件无法读取（{e.Message}）；不使用组合经验。");
+        }
+        try
+        {
+            var axisWarnings = new List<string>();
+            Catalog!.Axes = AugmentAxes.Load(Path.Combine(ConfigDirectory, "augment-axes.json"), Catalog, axisWarnings);
+            // An excerpt lacks most entries: the file then lists many IDs the excerpt does not have.
+            warnings.AddRange(CatalogIsExcerpt ? axisWarnings.Where(w => !w.Contains("不在当前目录")) : axisWarnings);
+        }
+        catch (Exception e) when (e is IOException or InvalidDataException or System.Text.Json.JsonException)
+        {
+            warnings.Add($"构筑分类文件无法读取（{e.Message}）；不给契合度。");
+        }
+        try
+        {
             realm ??= Catalog!.Data.Patch + ".1";
             await DataDragon.LoadAsync(realm, ct);
             ChampionsLoaded = true;
+            try
+            {
+                var linkWarnings = new List<string>();
+                DataDragon.AugmentItems = AugmentItems.Load(Path.Combine(ConfigDirectory, "augment-items.json"), Catalog!, DataDragon.CompletedItem, linkWarnings);
+                warnings.AddRange(CatalogIsExcerpt ? linkWarnings.Where(w => !w.Contains("不在当前目录")) : linkWarnings);
+            }
+            catch (Exception e) when (e is IOException or InvalidDataException or System.Text.Json.JsonException)
+            {
+                warnings.Add($"海克斯装备关联文件无法读取（{e.Message}）；不使用该关联。");
+            }
         }
         catch (Exception e) when (!ct.IsCancellationRequested)
         {
@@ -87,6 +136,22 @@ internal sealed class AppServices : IDisposable
         }
         catch (Exception) when (!ct.IsCancellationRequested) { /* icon optional; text remains */ }
         iconCache[entry.Id] = image;
+        return image;
+    }
+
+    public async Task<BitmapImage?> ItemIconAsync(int id, CancellationToken ct)
+    {
+        var key = "item:" + id;
+        if (iconCache.TryGetValue(key, out var cached)) return cached;
+        BitmapImage? image = null;
+        try
+        {
+            if (ChampionsLoaded && DataDragon.IconPath("item", $"{id}.png") is { } url)
+                image = ToBitmap(await new SafeDownloader(http).GetCachedAsync(new Uri(url),
+                    Path.Combine(CatalogStore.DefaultRoot, "ddragon", DataDragon.Version, "img", $"item-{id}.png"), 1 << 20, ct));
+        }
+        catch (Exception) when (!ct.IsCancellationRequested) { /* icon optional */ }
+        iconCache[key] = image;
         return image;
     }
 

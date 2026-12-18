@@ -43,7 +43,7 @@ public sealed record OpenAiOptions(string ApiKey, string Model, string? Reasonin
         var model = Environment.GetEnvironmentVariable("LOLAI_OPENAI_MODEL");
         var effort = Environment.GetEnvironmentVariable("LOLAI_OPENAI_REASONING");
         return new(key.Trim(), string.IsNullOrWhiteSpace(model) ? DefaultModel : model.Trim(),
-            effort is null ? "low" : effort.Trim() is "" or "none-sent" ? null : effort.Trim(), TimeSpan.FromSeconds(30));
+            effort is null ? "none" : effort.Trim() is "" or "none-sent" ? null : effort.Trim(), TimeSpan.FromSeconds(30));
     }
 }
 
@@ -180,34 +180,111 @@ public sealed class FakeAiProvider : IAiProvider
         if (Override is not null) return Task.FromResult(new AiResponse(Override(request), new(request.Input.Length / 2, 0, 50, 0), null));
         using var doc = JsonDocument.Parse(request.Input);
         var root = doc.RootElement;
+        if (request.SchemaName == "item_recommendation") return Task.FromResult(Items(root, request));
         var prefersUlt = root.TryGetProperty("preference", out var p) && p.ValueKind == JsonValueKind.String && p.GetString()!.Contains("大招");
         var historyComplete = root.GetProperty("history").GetProperty("complete").GetBoolean();
         var confirmed = root.GetProperty("history").GetProperty("confirmed").EnumerateArray()
             .Select(c => c.GetProperty("name").GetString() ?? "").ToArray();
         var options = new JsonArray();
+        var relations = new List<(string Id, UltimateRelation Relation)>();
+        var tagged = new List<(string Id, int Rank)>();
+        var fits = new List<(string Id, int Rank)>();
         foreach (var o in root.GetProperty("options").EnumerateArray())
         {
             var effect = o.GetProperty("effect").GetString() ?? "";
             var complete = o.GetProperty("effectComplete").GetBoolean();
             var first = effect.Split('\n', '。')[0].Trim();
-            var ult = effect.Contains("终极技能") || effect.Contains("大招");
+            var ult = EffectText.Ultimate(effect);
+            relations.Add((o.GetProperty("id").GetString()!, ult));
+            var label = o.TryGetProperty("ultimate", out var tagNode) && tagNode.ValueKind == JsonValueKind.String ? tagNode.GetString() : null;
+            tagged.Add((o.GetProperty("id").GetString()!, UltimateTags.RankOf(label)));
+            var fit = o.TryGetProperty("fit", out var fitNode) && fitNode.ValueKind == JsonValueKind.String ? fitNode.GetString() : null;
+            if (fit is not null) fits.Add((o.GetProperty("id").GetString()!, AugmentAxes.RankOf(fit)));
             options.Add(new JsonObject
             {
                 ["id"] = o.GetProperty("id").GetString(),
                 ["strengths"] = first.Length == 0 ? "效果文本缺失" : Clip("效果要点：" + first, 80),
                 ["tradeoffs"] = "演示模式不评估取舍。",
-                ["synergies"] = prefersUlt && ult ? "效果涉及终极技能，与大招频率偏好相关（需核实具体数值）。"
+                ["synergies"] = prefersUlt && label is not null ? Clip(label, 60)
+                    : prefersUlt && ult == UltimateRelation.Blocks ? "效果会阻止使用终极技能，与大招频率偏好冲突。"
+                    : prefersUlt && ult == UltimateRelation.Affects ? "效果涉及终极技能，与大招频率偏好相关（需核实具体数值）。"
+                    : prefersUlt && ult == UltimateRelation.ExcludesUltimate ? "效果只作用于非终极技能，不直接提升大招频率。"
+                    : !prefersUlt && fit is not null ? Clip(fit, 60)
                     : confirmed.Length > 0 ? $"需人工比较与已选「{string.Join("、", confirmed)}」的关系。" : "无已确认的前序海克斯。",
                 ["uncertainty"] = (complete ? "" : "部分数值未知。") + (historyComplete ? "" : "前序选择不完整。") is { Length: > 0 } u ? u : "仅依据目录文本。"
             });
         }
+        // Rule-based order only for an ultimate-frequency preference with a clear text difference.
+        // With the ultimate classification (config) use its rank; otherwise fall back to the effect text.
+        static int Score(UltimateRelation r) => r switch { UltimateRelation.Affects => 0, UltimateRelation.None => 1, UltimateRelation.ExcludesUltimate => 2, _ => 3 };
+        var byTag = tagged.Any(t => t.Rank != UltimateTags.Unrelated);
+        var byFit = !prefersUlt && fits.Count == relations.Count && fits.Select(f => f.Rank).Distinct().Count() > 1;
+        var order = prefersUlt ? (byTag ? tagged : relations.Select(r => (r.Id, Rank: Score(r.Relation))).ToList()) : fits;
+        var ranked = (prefersUlt && order.Select(r => r.Rank).Distinct().Count() > 1) || byFit;
+        // Reroll the worst card when nothing suits: no ultimate-related card once the ultimate direction is set,
+        // or (without that preference) no card that fits or is at least neutral for the champion.
+        var locked = root.TryGetProperty("strategy", out var st) && st.ValueKind == JsonValueKind.String && st.GetString()!.StartsWith("主线：无限大招");
+        string? reroll = null;
+        if (prefersUlt && locked && tagged.Count > 0 && tagged.All(t => t.Rank >= UltimateTags.Unrelated))
+            reroll = tagged.OrderByDescending(t => t.Rank).First().Id;
+        else if (!prefersUlt && fits.Count == relations.Count && fits.Count > 0 && fits.All(f => f.Rank >= AugmentAxes.Unrelated))
+            reroll = fits.OrderByDescending(f => f.Rank).First().Id;
         var result = new JsonObject
         {
-            ["options"] = options, ["ranking"] = new JsonArray(),
-            ["rankingBasis"] = "演示模式不排序。", ["insufficientData"] = true
+            ["options"] = options,
+            ["ranking"] = ranked ? new JsonArray([.. order.OrderBy(r => r.Rank).Select(r => (JsonNode)JsonValue.Create(r.Id)!)]) : new JsonArray(),
+            ["rankingBasis"] = !ranked ? "演示模式：无明确规则差异，不排序。"
+                : byFit ? "规则：按构筑契合度排序（契合 > 通用 > 无关 > 不契合）（非 AI）。"
+                : byTag ? "规则：按与大招的关系排序（大招频率 > 大招效果 > 无关 > 阻碍）（演示，非 AI）。" : "规则：按效果是否涉及终极技能排序（演示，非 AI）。",
+            ["reroll"] = reroll ?? "",
+            ["insufficientData"] = !ranked
         };
         return Task.FromResult(new AiResponse(result.ToJsonString(), new(request.Input.Length / 2, 0, 120, 0), null));
     }
 
+    // Candidates arrive ordered by the deterministic rule score; take the first three.
+    static AiResponse Items(JsonElement root, AiRequest request)
+    {
+        var picks = new JsonArray();
+        foreach (var c in root.GetProperty("candidates").EnumerateArray().Take(ItemAdvisor.Picks))
+        {
+            var stats = c.TryGetProperty("stats", out var st) ? st.GetString() ?? "" : "";
+            picks.Add(new JsonObject
+            {
+                ["id"] = c.GetProperty("id").GetString(),
+                ["reason"] = stats.Length > 0 ? Clip("规则匹配定位/阵容/海克斯：" + stats, 60) : "规则匹配（演示，非 AI）"
+            });
+        }
+        var result = new JsonObject
+        {
+            ["items"] = picks, ["basis"] = "规则：按英雄定位、敌方伤害类型、已选海克斯和偏好打分（演示，非 AI）。",
+            ["insufficientData"] = picks.Count < ItemAdvisor.Picks
+        };
+        return new AiResponse(result.ToJsonString(), new(request.Input.Length / 2, 0, 90, 0), null);
+    }
+
     static string Clip(string s, int n) => s.Length <= n ? s : s[..n] + "…";
+}
+
+public enum UltimateRelation { None, Affects, ExcludesUltimate, Blocks }
+
+public static class EffectText
+{
+    static readonly string[] Blockers = ["无法使用", "不能使用", "无法施放", "不能施放"];
+
+    // Classifies how a catalog effect text relates to the ultimate. "非终极技能" (non-ultimate)
+    // and "无法使用终极技能" (cannot use) must not be read as ultimate synergy.
+    public static UltimateRelation Ultimate(string effect)
+    {
+        bool affects = false, excludes = false;
+        foreach (var term in new[] { "终极技能", "大招" })
+            for (var i = effect.IndexOf(term, StringComparison.Ordinal); i >= 0; i = effect.IndexOf(term, i + term.Length, StringComparison.Ordinal))
+            {
+                var before = effect[Math.Max(0, i - 4)..i];
+                if (Blockers.Any(before.EndsWith)) return UltimateRelation.Blocks;
+                if (before.EndsWith('非')) excludes = true;
+                else affects = true;
+            }
+        return affects ? UltimateRelation.Affects : excludes ? UltimateRelation.ExcludesUltimate : UltimateRelation.None;
+    }
 }

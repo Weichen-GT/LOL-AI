@@ -81,7 +81,8 @@ public sealed partial class CatalogStore(SafeDownloader downloader, string root)
         try
         {
             var catalog = AugmentCatalog.Parse(File.ReadAllText(path));
-            return catalog.Data.Patch == patch && catalog.Data.Mode == Mode && !catalog.Data.Synthetic ? catalog : null;
+            return catalog.Data.Patch == patch && catalog.Data.Mode == Mode && !catalog.Data.Synthetic &&
+                catalog.Data.SchemaVersion == AugmentCatalog.SchemaVersion ? catalog : null;
         }
         catch (Exception e) when (e is JsonException or InvalidDataException) { return null; }
     }
@@ -113,8 +114,16 @@ public sealed partial class CatalogStore(SafeDownloader downloader, string root)
         progress?.Report("下载游戏内中文文本（zh_MY）…");
         var strings = new Dictionary<string, string>(StringComparer.Ordinal);
         using (var table = JsonDocument.Parse(await downloader.GetBytesAsync(new(baseUri + $"game/{PrimaryLocale}/data/menu/en_us/lol.stringtable.json"), SafeDownloader.DefaultMaxBytes, ct)))
-            foreach (var e in table.RootElement.GetProperty("entries").EnumerateObject())
+        {
+            var entries = table.RootElement.GetProperty("entries");
+            foreach (var e in entries.EnumerateObject())
                 if (needed.Contains(e.Name) && e.Value.ValueKind == JsonValueKind.String) strings[e.Name] = e.Value.GetString()!;
+            // Second pass: localized keywords referenced as @Key@ inside those descriptions.
+            var referenced = strings.Values.SelectMany(t => PlaceholderName().Matches(t).Select(m => (m.Groups[1].Success ? m.Groups[1] : m.Groups[2]).Value.ToLowerInvariant()))
+                .Where(k => !strings.ContainsKey(k)).ToHashSet();
+            foreach (var e in entries.EnumerateObject())
+                if (referenced.Contains(e.Name) && e.Value.ValueKind == JsonValueKind.String) strings[e.Name] = e.Value.GetString()!;
+        }
 
         progress?.Report("下载客户端名称（zh_MY / zh_CN / en_US）…");
         var docs = new List<JsonDocument>();
@@ -152,5 +161,6 @@ public sealed partial class CatalogStore(SafeDownloader downloader, string root)
 
     [GeneratedRegex(@"^(\d{1,3})\.(\d{1,3})\.\d{1,3}$")] private static partial Regex DdVersion();
     [GeneratedRegex(@"^\d{1,3}\.\d{1,3}$")] private static partial Regex CdPatch();
+    [GeneratedRegex(@"@([A-Za-z0-9_]+)@|\{\{\s*([A-Za-z0-9_]+)\s*\}\}")] private static partial Regex PlaceholderName();
     [GeneratedRegex(@"^assets/ux/(cherry|kiwi)/augments/icons/[a-z0-9_]+\.png$")] private static partial Regex IconPathPattern();
 }

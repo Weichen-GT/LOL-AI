@@ -29,7 +29,9 @@ public sealed record TitleMatch(TitleMatchKind Kind, string Text, AugmentEntry[]
 
 public sealed class AugmentCatalog
 {
-    public const int SchemaVersion = 1;
+    // 2: spell calculations resolved. Older cached catalogs still load but are rebuilt by CatalogStore.
+    public const int SchemaVersion = 2;
+    public const int MinimumSchemaVersion = 1;
     static readonly JsonSerializerOptions Json = new()
     {
         WriteIndented = false, PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
@@ -47,7 +49,7 @@ public sealed class AugmentCatalog
 
     public AugmentCatalog(AugmentCatalogData data)
     {
-        if (data.SchemaVersion != SchemaVersion) throw new InvalidDataException("Unsupported catalog schema.");
+        if (data.SchemaVersion < MinimumSchemaVersion || data.SchemaVersion > SchemaVersion) throw new InvalidDataException("Unsupported catalog schema.");
         if (string.IsNullOrWhiteSpace(data.Patch) || string.IsNullOrWhiteSpace(data.PrimaryLocale))
             throw new InvalidDataException("Catalog requires patch and locale.");
         Data = data;
@@ -76,6 +78,10 @@ public sealed class AugmentCatalog
     }
 
     public AugmentEntry? Get(string id) => byId.GetValueOrDefault(id);
+    // Classification of augments by relation to the ultimate; empty until loaded from config.
+    public UltimateTags UltimateTags { get; set; } = UltimateTags.Empty;
+    public ChampionCombos Combos { get; set; } = ChampionCombos.Empty;
+    public AugmentAxes Axes { get; set; } = AugmentAxes.Empty;
     public string DisplayName(string id) => Get(id)?.Name(Data.PrimaryLocale) ?? id;
 
     // Strict normalized match in the client locale first, then alias locales, then a

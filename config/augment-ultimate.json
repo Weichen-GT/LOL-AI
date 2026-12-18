@@ -1,0 +1,49 @@
+{
+  "schemaVersion": 1,
+  "patch": "16.24",
+  "mode": "KIWI",
+  "source": "Classified by Claude Code from the 16.24 kiwi.bin.json zh_MY and en_US effect text (2026-12-17). Owner may edit. Numbers are checked against the loaded catalog text; a number not found there is dropped with a warning.",
+  "kinds": {
+    "frequency": "raises how often the ultimate can be cast",
+    "frequency_if_ultimate": "ability augment: raises that ability's frequency (ultimate only if the card names R)",
+    "effect": "strengthens the ultimate when it is cast",
+    "effect_if_ultimate": "ability augment: strengthens that ability (default for unlisted ability augments)",
+    "against_if_ultimate": "ability augment: lowers that ability's frequency",
+    "excludes": "cooldown help that explicitly excludes the ultimate",
+    "blocks": "the ultimate cannot be used"
+  },
+  "entries": [
+    { "id": "UltimateRecursion", "kind": "frequency", "ultimateHaste": 50, "note": "+50终极技能急速" },
+    { "id": "UltimateAwakening", "kind": "frequency", "ultimateHaste": 30, "note": "+30终极技能急速，放大后刷新小技能" },
+    { "id": "ARAM_StuckInHereWithMe", "kind": "frequency", "ultimateHaste": 30, "note": "+30终极技能急速，放大时嘲讽并减伤" },
+    { "id": "ARAM_UltimateRevolution", "kind": "frequency", "note": "放大后立即刷新大招（75秒冷却），即每75秒可连放两次" },
+    { "id": "ArcaneAxiom", "kind": "frequency", "note": "受你伤害的英雄3秒内死亡时返还部分大招冷却" },
+    { "id": "ARAM_Recursion", "kind": "frequency", "abilityHaste": 60, "note": "+60技能急速（对大招也生效）" },
+    { "id": "InfiniteRecursion", "kind": "frequency", "abilityHaste": 60, "note": "+60技能急速，每次击杀/助攻再+3" },
+    { "id": "Flash2", "kind": "frequency", "abilityHaste": 70, "note": "+70技能急速并获得第二个闪现" },
+    { "id": "ARAM_Eureka", "kind": "frequency", "note": "技能急速=30%法强，法强越高越强" },
+    { "id": "ARAM_Purist_Caster", "kind": "frequency", "note": "百分比冷却缩减，并把全部攻速转为技能急速，攻速高时收益大" },
+    { "id": "ShrinkEngine", "kind": "frequency", "note": "击杀/助攻叠技能急速，死亡损失65%" },
+    { "id": "ARAM_MysticPunch", "kind": "frequency", "note": "普攻命中使所有技能（含大招）冷却缩短1.25秒，攻速高时收益大" },
+    { "id": "ARAM_Archmage", "kind": "frequency", "note": "施放技能时，为随机另一个技能返还相当于所放技能基础冷却30%的时间（所放技能冷却越长返还越多），目标随机，可能是大招" },
+    { "id": "ARAM_MadScientist", "kind": "frequency", "note": "每次复活随机变大或变小，变小时获得技能急速（随机）" },
+
+    { "id": "Overloaded", "kind": "frequency_if_ultimate", "note": "使用其他技能会重置该技能冷却" },
+    { "id": "KeepGoing", "kind": "frequency_if_ultimate", "note": "该技能期间普攻命中缩短其冷却" },
+    { "id": "CrimsonCobalt", "kind": "frequency_if_ultimate", "note": "攻击被该技能标记的敌人缩短其冷却" },
+    { "id": "ARAM_SpecializedRecursion", "kind": "frequency_if_ultimate", "note": "任务：该技能命中英雄后获得最高160技能急速" },
+    { "id": "OneHitWonder", "kind": "against_if_ultimate", "note": "该技能伤害随急速提高，但不再受技能急速影响（冷却变长）" },
+
+    { "id": "ARAM_CantTouchThis", "kind": "effect", "note": "放大时短暂无敌" },
+    { "id": "ARAM_FeyMagic", "kind": "effect", "note": "大招伤害使敌人变形" },
+    { "id": "ARAM_ItsKillingTime", "kind": "effect", "note": "放大后标记所有敌人并引爆储存伤害" },
+    { "id": "FinalForm", "kind": "effect", "note": "放大后获得护盾、全能吸血和移速，持续10秒" },
+    { "id": "ARAM_UltimateUnstoppable", "kind": "effect", "note": "放大后3秒免疫控制" },
+
+    { "id": "ARAM_SkilledSniper", "kind": "excludes", "note": "只返还非终极技能冷却" },
+    { "id": "ARAM_DivineDomain", "kind": "excludes", "note": "只重置基础技能冷却" },
+    { "id": "ARAM_InfernalConduit", "kind": "excludes", "note": "燃烧只缩短基础技能冷却" },
+
+    { "id": "ARAM_BacktoBasics", "kind": "blocks", "note": "无法使用终极技能" }
+  ]
+}

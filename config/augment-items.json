@@ -1,0 +1,19 @@
+{
+  "schemaVersion": 1,
+  "patch": "16.24",
+  "source": "Linked by Claude Code from the 16.24 zh_MY augment text (2026-12-17); item IDs from Data Dragon 16.24.1 (map 12). IDs that are not purchasable completed items on map 12 are dropped with a warning when loaded.",
+  "entries": [
+    { "id": "ARAM_Quest_VoidImmolation", "kind": "quest", "items": [3068, 6664], "note": "任务：拥有日炎圣盾和空寂辉光，奖励两者融合为虚空献祭" },
+    { "id": "ARAM_Quest_WoogletsWitchcap", "kind": "quest", "items": [3089, 3157], "note": "任务：拥有灭世者的死亡之帽和中娅沙漏，奖励乌莉特的法帽" },
+    { "id": "ARAM_Quest_SteelYourHeart", "kind": "quest", "items": [3084], "note": "任务：雄心之钢叠到300层以上，奖励叠层速度×3" },
+    { "id": "Quest_UltraHydra", "kind": "quest", "items": [3074, 6698, 3748], "note": "任务：拥有狂怒、亵渎、泰坦三把九头蛇，奖励终极九头蛇" },
+    { "id": "ARAM_Upgrade_IE", "kind": "upgrade", "items": [3031], "note": "强化无尽之刃（暴击伤害随机触发）" },
+    { "id": "ARAM_Upgrade_ZH", "kind": "upgrade", "items": [3157], "note": "中娅沙漏冷却缩短到45秒，凝滞时可移动" },
+    { "id": "ARAM_Upgrade_Immolate", "kind": "upgrade", "items": [3068, 6664], "note": "献祭每命中一个目标给金钱" },
+    { "id": "Upgrade_DeathDance", "kind": "upgrade", "items": [6333], "note": "强化死亡之舞" },
+    { "id": "Upgrade_Ravenous", "kind": "upgrade", "items": [3074], "note": "技能也触发劈砍，吸血提升到20%" },
+    { "id": "Upgrade_Stormsurge", "kind": "upgrade", "items": [4646], "note": "风暴激涌狂飙总会范围爆炸" },
+    { "id": "Upgrade_SunderedSky", "kind": "upgrade", "items": [6610], "note": "破碎苍穹单体冷却缩短到5秒并回复生命" },
+    { "id": "ARAM_Upgrade_Collector", "kind": "upgrade", "items": [6676], "note": "搜集者处决阈值提高并给额外金钱" }
+  ]
+}

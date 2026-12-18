@@ -15,7 +15,8 @@ public enum IconCheck { NotChecked, Consistent, Inconclusive, Mismatch }
 public sealed record OcrSegment(string Text, PixelRect Bounds);
 
 public sealed record RecognizedCard(int Index, PixelRect TitleBounds, PixelRect IconBounds, string OcrText,
-    TitleMatch Match, IconCheck Icon, int? IconDistance, string? SuggestedId, CardStatus Status, string Source, string Note);
+    TitleMatch Match, IconCheck Icon, int? IconDistance, string? SuggestedId, CardStatus Status, string Source, string Note,
+    string Body = "");   // OCR text below the title in the same card column (description), for ability-augment slots
 
 public sealed record RecognitionReport(string FileName, int Width, int Height, RecognizedCard[] Cards, string[] Warnings,
     long TotalMs, long OcrMs, int OcrCalls)
@@ -27,7 +28,7 @@ public delegate Task<PixelImage?> IconSource(AugmentEntry entry, CancellationTok
 
 // Offline recognition of Mayhem augment cards in a saved screenshot using Windows.Media.Ocr.
 // Titles are located by OCR anywhere in the image and matched strictly against the catalog,
-// so the 1–3 card layout and resolution are detected rather than hardcoded. Never selects a near
+// so the 1–4 card layout and resolution are detected rather than hardcoded. Never selects a near
 // match silently; icons only corroborate.
 public sealed class ScreenshotRecognizer
 {
@@ -66,19 +67,35 @@ public sealed class ScreenshotRecognizer
     public async Task<RecognitionReport> RecognizeAsync(string path, AugmentCatalog catalog, IconSource? icons, CancellationToken ct)
     {
         var total = Stopwatch.StartNew();
-        var stats = new OcrStats();
         using var image = await ScreenshotImage.OpenAsync(path, ct);
+        return await RecognizeCoreAsync(image, Path.GetFileName(path), total, catalog, icons, ct);
+    }
+
+    // Live frames (captured game window pixels); nothing is written to disk.
+    public async Task<RecognitionReport> RecognizeAsync(PixelImage frame, AugmentCatalog catalog, IconSource? icons, CancellationToken ct)
+    {
+        var total = Stopwatch.StartNew();
+        using var image = await ScreenshotImage.FromPixelsAsync(frame, ct);
+        return await RecognizeCoreAsync(image, "live", total, catalog, icons, ct);
+    }
+
+    async Task<RecognitionReport> RecognizeCoreAsync(ScreenshotImage image, string name, Stopwatch total, AugmentCatalog catalog, IconSource? icons, CancellationToken ct)
+    {
+        var stats = new OcrStats();
         var warnings = new List<string>();
         var scale = Math.Clamp(TargetHeight / image.Height, 1.0, 3.0);
 
         var pixels = await image.GetPixelsAsync(scale, ct);
-        var candidates = Candidates(await OcrTiledAsync(pixels, scale, stats, ct), catalog);
+        var segments = await OcrTiledAsync(pixels, scale, stats, ct);
+        var candidates = Candidates(segments, catalog);
         PixelImage? enhanced = null;
-        if (candidates.Count(c => c.Match.IsConfident) < 3)
+        if (NeedsSecondPass(candidates, pixels.Width / scale))
         {
             // Second pass: suppress saturated icon pixels and stretch contrast (busy icons, dim text).
             enhanced = pixels.TextEmphasis();
-            candidates = Merge(candidates, Candidates(await OcrTiledAsync(enhanced, scale, stats, ct), catalog));
+            var more = await OcrTiledAsync(enhanced, scale, stats, ct);
+            segments.AddRange(more);
+            candidates = Merge(candidates, Candidates(more, catalog));
         }
         if (!candidates.Any(c => c.Match.IsConfident))
         {
@@ -87,9 +104,10 @@ public sealed class ScreenshotRecognizer
             for (var y = 0; y < pixels.Height - strip / 2; y += strip / 2)
             {
                 var band = new PixelRect(0, y, pixels.Width, Math.Min(strip, pixels.Height - y));
-                var found = await OcrTiledAsync(enhanced!.Crop(band), scale, stats, ct);
-                candidates = Merge(candidates, Candidates(found.Select(s => s with
-                    { Bounds = s.Bounds with { Y = s.Bounds.Y + (int)(y / scale) } }), catalog));
+                var found = (await OcrTiledAsync(enhanced!.Crop(band), scale, stats, ct)).Select(s => s with
+                    { Bounds = s.Bounds with { Y = s.Bounds.Y + (int)(y / scale) } }).ToList();
+                segments.AddRange(found);
+                candidates = Merge(candidates, Candidates(found, catalog));
             }
         }
 
@@ -102,16 +120,16 @@ public sealed class ScreenshotRecognizer
                 if (match.Kind != TitleMatchKind.Unknown) row.Add(new(text, card.Title, match, "calibrated"));
             }
 
-        var full = await image.GetPixelsAsync(1.0, ct);
+        var full = icons is null ? null : await image.GetPixelsAsync(1.0, ct);
         var cards = new List<RecognizedCard>();
         var ordered = row.OrderBy(c => c.Bounds.X).ToArray();
         for (var i = 0; i < ordered.Length; i++)
-            cards.Add(await FinishAsync(i, ordered[i], ordered.Length, full, catalog, icons, ct));
+            cards.Add(await FinishAsync(i, ordered[i], ordered.Length, full, catalog, icons, ct) with { Body = BodyText(ordered, i, segments) });
         if (cards.Count == 0) warnings.Add("未检测到海克斯卡片标题。可框选标题区域重试，或手动选择。");
-        if (cards.Count > 3) warnings.Add($"检测到 {cards.Count} 个标题，超过常见的 3 张；请确认。");
+        if (cards.Count > AugmentSession.MaxOptions) warnings.Add($"检测到 {cards.Count} 个标题，超过最多的 {AugmentSession.MaxOptions} 张；请确认。");
         if (cards.Any(c => c.TitleBounds.Right >= image.Width - 2 || c.TitleBounds.X <= 1))
             warnings.Add("有卡片贴近图片边缘，可能被裁切；不会推测缺失的卡片。");
-        return new(Path.GetFileName(path), image.Width, image.Height, [.. cards], [.. warnings], total.ElapsedMilliseconds, stats.Ms, stats.Calls);
+        return new(name, image.Width, image.Height, [.. cards], [.. warnings], total.ElapsedMilliseconds, stats.Ms, stats.Calls);
     }
 
     // Manual crop fallback: OCR one user-selected rectangle (original image coordinates).
@@ -129,14 +147,14 @@ public sealed class ScreenshotRecognizer
     sealed class OcrStats { public long Ms; public int Calls; }
     sealed record Candidate(string Text, PixelRect Bounds, TitleMatch Match, string Source);
 
-    async Task<RecognizedCard> FinishAsync(int index, Candidate c, int rowSize, PixelImage full, AugmentCatalog catalog, IconSource? icons, CancellationToken ct)
+    async Task<RecognizedCard> FinishAsync(int index, Candidate c, int rowSize, PixelImage? full, AugmentCatalog catalog, IconSource? icons, CancellationToken ct)
     {
         var iconRect = IconRegion(c.Bounds);
         var check = IconCheck.NotChecked;
         int? distance = null;
         string? suggested = c.Match.Single?.Id;
         var notes = new List<string>();
-        if (icons is not null && c.Match.Candidates.Length > 0 && iconRect.Clamp(full.Width, full.Height) is { IsEmpty: false } visible
+        if (icons is not null && full is not null && c.Match.Candidates.Length > 0 && iconRect.Clamp(full.Width, full.Height) is { IsEmpty: false } visible
             && visible.Width >= iconRect.Width * 0.8 && visible.Height >= iconRect.Height * 0.8)
         {
             var distances = new Dictionary<string, int>();
@@ -195,6 +213,31 @@ public sealed class ScreenshotRecognizer
                 best = Math.Min(best, PixelImage.HammingDistance(full.Crop(r).DifferenceHash(), reference));
             }
         return best;
+    }
+
+    // Cards are laid out centered. With fewer than 3 confident titles, or a group that is off-center
+    // (a 4th card or a dim/busy title probably missed), run the slower enhanced pass.
+    static bool NeedsSecondPass(List<Candidate> candidates, double imageWidth)
+    {
+        var found = candidates.Where(c => c.Match.IsConfident).Select(c => c.Bounds.CenterX).Order().ToArray();
+        if (found.Length < 3) return true;
+        if (found.Length >= AugmentSession.MaxOptions || candidates.Count > found.Length) return candidates.Count > found.Length;
+        var spacing = found.Zip(found.Skip(1), (a, b) => b - a).Average();
+        return Math.Abs(found.Average() - imageWidth / 2) > spacing * 0.25;
+    }
+
+    // Text under a title within its card column (down to ~12 title heights), top to bottom; titles and
+    // duplicate reads of the same line from later passes are skipped.
+    static string BodyText(Candidate[] row, int i, List<OcrSegment> segments)
+    {
+        var t = row[i].Bounds;
+        var half = row.Length > 1 ? row.Zip(row.Skip(1), (a, b) => b.Bounds.CenterX - a.Bounds.CenterX).Min() / 2.0 : Math.Max(t.Width * 2.0, t.Height * 6.0);
+        var bottom = t.Bottom + t.Height * 12;
+        var kept = new List<OcrSegment>();
+        foreach (var s in segments.Where(s => s.Bounds.Y >= t.Bottom - t.Height * 0.2 && s.Bounds.Y < bottom &&
+                     Math.Abs(s.Bounds.CenterX - t.CenterX) < half && !row.Any(r => Overlaps(r.Bounds, s.Bounds))))
+            if (!kept.Any(k => Overlaps(k.Bounds, s.Bounds))) kept.Add(s);
+        return string.Join(" ", kept.OrderBy(s => s.Bounds.Y).ThenBy(s => s.Bounds.X).Select(s => s.Text));
     }
 
     static List<Candidate> Candidates(IEnumerable<OcrSegment> segments, AugmentCatalog catalog) =>
@@ -329,6 +372,20 @@ public sealed class ScreenshotImage : IDisposable
     {
         this.stream = stream;
         this.decoder = decoder;
+    }
+
+    public static async Task<ScreenshotImage> FromPixelsAsync(PixelImage pixels, CancellationToken ct)
+    {
+        var stream = new InMemoryRandomAccessStream();
+        try
+        {
+            var encoder = await BitmapEncoder.CreateAsync(BitmapEncoder.BmpEncoderId, stream).AsTask(ct);
+            encoder.SetPixelData(BitmapPixelFormat.Bgra8, BitmapAlphaMode.Ignore, (uint)pixels.Width, (uint)pixels.Height, 96, 96, pixels.Bgra);
+            await encoder.FlushAsync().AsTask(ct);
+            stream.Seek(0);
+            return new(stream, await BitmapDecoder.CreateAsync(stream).AsTask(ct));
+        }
+        catch { stream.Dispose(); throw; }
     }
 
     public static async Task<ScreenshotImage> OpenAsync(string path, CancellationToken ct)
