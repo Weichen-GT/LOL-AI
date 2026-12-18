@@ -9,14 +9,14 @@ internal static class ItemTests
 {
     // SYNTHETIC Data Dragon-shaped data (names/tags resemble real items; stats are illustrative).
     static string Item(string name, int total, string tags, string stats, bool map12 = true, string? into = null, string plain = "",
-        string passive = "效果", string? required = null) => $$"""
-        {"name":"{{name}}","description":"<mainText><stats>{{stats}}</stats><br><br>{{passive}}</mainText>","plaintext":"{{plain}}",{{(required is null ? "" : $"\"requiredChampion\":\"{required}\",")}}
+        string passive = "效果", string? required = null, string? from = null) => $$"""
+        {"name":"{{name}}",{{(from is null ? "" : $"\"from\":[\"{from}\"],")}}"description":"<mainText><stats>{{stats}}</stats><br><br>{{passive}}</mainText>","plaintext":"{{plain}}",{{(required is null ? "" : $"\"requiredChampion\":\"{required}\",")}}
          "gold":{"base":500,"purchasable":true,"total":{{total}},"sell":1},"tags":[{{tags}}],"maps":{"11":true,"12":{{(map12 ? "true" : "false")}}}
          {{(into is null ? "" : $",\"into\":[\"{into}\"]")}}}
         """;
 
     public static readonly string ItemsJson = "{\"data\":{" + string.Join(",",
-        "\"3031\":" + Item("无尽之刃", 3500, "\"CriticalStrike\",\"Damage\"", "<attention>75</attention> 物理攻击<br><attention>25%</attention> 暴击机率"),
+        "\"3031\":" + Item("无尽之刃", 3500, "\"CriticalStrike\",\"Damage\"", "<attention>75</attention> 物理攻击<br><attention>25%</attention> 暴击机率", from: "1038"),
         "\"3046\":" + Item("幻影之舞", 2650, "\"AttackSpeed\",\"CriticalStrike\",\"NonbootsMovement\"", "<attention>60%</attention> 攻击速度"),
         "\"3156\":" + Item("玛莫提乌斯之噬", 3100, "\"Damage\",\"SpellBlock\",\"LifeSteal\"", "<attention>60</attention> 物理攻击<br><attention>40</attention> 魔法防御"),
         "\"3071\":" + Item("黑色切割者", 3000, "\"Health\",\"Damage\",\"AbilityHaste\",\"ArmorPenetration\"", "<attention>40</attention> 物理攻击<br><attention>20</attention> 技能急速"),
@@ -80,7 +80,7 @@ internal static class ItemTests
         {
             var dd = await SyntheticDataDragon(root);
             var c = CatalogTests.Excerpt();
-            TeamMember M(string key) => new(key, dd.FindChampion(key)!.Tags);
+            TeamMember M(string key) => new(key, dd.FindChampion(key)!.Tags, Name: dd.FindChampion(key)!.Name);
 
             await T.Case("items: completed-item filter (map 12, legendary, boots; no components, other maps, 6-digit)", () =>
             {
@@ -90,6 +90,7 @@ internal static class ItemTests
                 T.Check(dd.CompletedItem(3031)!.Ultimate is null && dd.CompletedItem(3599)!.RequiredChampion == "Kalista", "no ult passive; champion-exclusive flagged");
                 T.Equal("75 物理攻击，25% 暴击机率", dd.CompletedItem(3031)!.Stats, "stats text");
                 T.Check(dd.FindChampion("Ashe")!.Tags.SequenceEqual(["Marksman", "Support"]), "champion tags");
+                T.Check(dd.Canonical(223031) == 3031 && dd.Canonical(3046) == 3046 && dd.Canonical(999999) == 999999, "mode copy of an item counts as the map-12 item");
             });
 
             await T.Case("ultimate charges: Teemo recharge per rank from champion bin; estimate uses recharge, not lockout", async () =>
@@ -167,12 +168,16 @@ internal static class ItemTests
                 var fake = new FakeAiProvider();
                 var advisor = new ItemAdvisor(fake, 2);
                 var ctx = Context([3031]);
-                T.Check(ctx.Candidates.All(i => i.Id != 3031) && ctx.Candidates.Count(i => i.Boots) == 1, "owned removed; one boots option");
+                T.Check(ctx.Candidates.All(i => i.Id != 3031 && !i.Boots) && ctx.BootOptions!.Length == 2 && !ctx.OwnsBoots, "owned removed; boots decided separately");
                 var json = ctx.ToPromptJson();
                 T.Check(json.Contains("3031:无尽之刃") && !json.Contains("Brand") && json.Contains("ultimatePlans") && !json.Contains("#") && json.Length < 4000, $"prompt ({json.Length} chars)");
-                T.Check(Context(null, "Sivir").ToPromptJson().Contains("Brand(Mage)"), "enemies kept without ultimate priority");
+                T.Check(Context(null, "Sivir").ToPromptJson().Contains("布兰德(Mage)"), "enemies kept without ultimate priority");
+                T.Check(json.Contains("opponents") && json.Contains("布兰德"), "ultimate priority: enemies only for tactics");
+                T.Check(Context([3006]).OwnsBoots && Context([3006]).BootOptions!.Length == 0, "owned boots: no boots decision");
                 var first = await advisor.RecommendAsync(ctx, default);
                 T.Check(first.Ok && first.Advice!.Picks.Length == 3 && first.Advice.Picks.All(p => ctx.Candidates.Any(x => x.Id == p.Id)), first.Message);
+                T.Check(first.Advice!.Boots is { } bt && ctx.BootOptions!.Any(b => b.Id == bt.Id), "boots chosen from the boots options");
+                T.Check(first.Advice.Tactics is { } tac && tac.StartsWith("集火 布兰德 > "), "attack priority, carry first: " + first.Advice.Tactics);
                 var again = await advisor.RecommendAsync(ctx with { Level = 12 }, default);
                 T.Check(again.Cached && fake.Calls == 1, "level drift served from cache");
                 await advisor.RecommendAsync(Context([3031, 3046]), default);
@@ -208,6 +213,50 @@ internal static class ItemTests
                 var ashe = Ctx("Ashe", "SYN_Quest");
                 T.Check(ashe.Plans!.All(p => p.Items.Any(i => i.Id == 3089)), "quest item forced into every ultimate plan, even off-role");
                 T.Equal(3089, ashe.Candidates[0].Id, "quest item first");
+            });
+
+            await T.Case("items: one-of-a-kind groups (Last Whisper, hydra quest raises the limit), boots/tactics fields", () =>
+            {
+                var groups = ItemGroups.Load("config/item-groups.json");
+                T.Check(groups.Conflict(3036, [3071], []) is { Name: "最后耳语" } && groups.Conflict(3031, [3071], []) is null, "last whisper group");
+                T.Check(groups.Conflict(6698, [3074], []) is not null && groups.Conflict(6698, [3074], ["Quest_UltraHydra"]) is null &&
+                    groups.Conflict(3748, [3074, 6698, 3748], ["Quest_UltraHydra"]) is not null, "hydra: one, three with the quest");
+                var scored = ItemAdvisor.Score(dd.CompletedItems, ["Marksman"], [], [], false, [3071], null, groups);
+                T.Check(scored.All(x => x.Item.Id != 3033), "owned 黑色切割者 removes 致死宣告");
+                var ctx = ItemAdvisor.BuildContext("16.24", new ChampionFact("Sivir", "希维尔", null), ["Marksman"], 9, null, [], [M("Brand")], [],
+                    [], null, dd.CompletedItems, null, groups);
+                T.Check(ctx.Candidates.Any(c => c.Id == 3033) && ctx.Candidates.Any(c => c.Id == 3071) && ctx.ToPromptJson().Contains("\"group\":\"最后耳语\""), "group shown");
+                var others = ctx.Candidates.Where(c => c.Id is not (3033 or 3071)).Select(c => c.Id.ToString()).ToArray();
+                var text = new JsonObject
+                {
+                    ["items"] = new JsonArray([.. new[] { "3033", "3071", others[0] }.Select(id => (JsonNode)new JsonObject { ["id"] = id, ["reason"] = "r" })]),
+                    ["boots"] = new JsonObject { ["id"] = "", ["reason"] = "先出输出装，第二件后补鞋" }, ["tactics"] = "先集火 布兰德",
+                    ["basis"] = "b", ["insufficientData"] = false
+                }.ToJsonString();
+                T.Check(ItemAdvisor.TryValidate(text, ctx, ctx.ToPromptJson(), out var advice, out var err), err);
+                T.Check(advice!.Picks.Length == 3 && advice.Picks.Count(p => p.Id is 3033 or 3071) == 1 && advice.Warnings.Any(w => w.Contains("互斥")),
+                    "second Last Whisper item replaced: " + string.Join(",", advice.Picks.Select(p => p.Id)));
+                T.Check(advice.Boots is null && advice.BootsNote!.Contains("补鞋") && advice.Tactics == "先集火 布兰德", "no-boots note and tactics kept");
+            });
+
+            await T.Case("items: local advice keeps the last picks, refills bought ones, keeps items being built first", () =>
+            {
+                T.Check(dd.CompletedItem(3031)!.Parts.SequenceEqual([1038]), "recipe components");
+                var ctx = Context(null, "Sivir");
+                var first = ItemAdvisor.RuleAdvice(ctx, null, dd.CompletedItems);
+                T.Check(first.Picks.Length == 3 && first.Tactics!.StartsWith("集火 布兰德 > ") && first.Picks.All(p => p.Reason.Length > 0), "rule advice at start: " + string.Join(",", first.Picks.Select(p => p.Name)));
+                var bought = Context([first.Picks[0].Id], "Sivir");
+                var next = ItemAdvisor.RuleAdvice(bought, first, dd.CompletedItems);
+                T.Check(next.Picks[0].Id == first.Picks[1].Id && next.Picks[1].Id == first.Picks[2].Id && next.Picks.All(p => p.Id != first.Picks[0].Id),
+                    "bought pick removed, others kept in order: " + string.Join(",", next.Picks.Select(p => p.Id)));
+                var prev = new ItemAdvice([new(3046, "幻影之舞", "x"), new(3031, "无尽之刃", "x"), new(3156, "x", "x")], "b", false, []);
+                var building = ItemAdvisor.Building(prev.Picks.Select(p => p.Id), [1038], dd.CompletedItem);
+                T.Check(building.SequenceEqual([3031]), "owned 暴风之剑: 无尽之刃 being built");
+                var withParts = Context([1038], "Sivir") with { Building = building };
+                T.Equal(3031, ItemAdvisor.RuleAdvice(withParts, prev, dd.CompletedItems).Picks[0].Id, "item being built first");
+                var ai = new ItemAdvice([new(3046, "幻影之舞", "x"), new(3156, "x", "x"), new(3071, "x", "x")], "b", false, []);
+                var kept = ItemAdvisor.KeepBuilding(ai, withParts);
+                T.Check(kept.Picks.Select(p => p.Id).SequenceEqual([3031, 3046, 3156]) && kept.Picks[0].Reason.Contains("小件"), "AI answer dropping it gets it back first");
             });
 
             await T.Case("items: validation rejects non-candidates, duplicates, wrong count, malformed", () =>

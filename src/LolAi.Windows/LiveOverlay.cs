@@ -35,6 +35,8 @@ internal sealed class LiveOverlay : Window, ILiveView
     LiveViewState? lastState;
 
     public event Action<int>? PickRequested;
+    public event Action<int, int>? ManualPickRequested;   // round, 1-based card index (overlay button)
+    bool clickable;
     public event Action? SaveFrameRequested;
     public event Action? ItemsRequested;
     public IntPtr Handle { get; private set; }
@@ -97,7 +99,7 @@ internal sealed class LiveOverlay : Window, ILiveView
         if (id == HotkeyClose) Close();
         else if (id == HotkeySave) SaveFrameRequested?.Invoke();
         else if (id == HotkeyItems) ItemsRequested?.Invoke();
-        else if (id == HotkeyHide) { UserHidden = !UserHidden; Opacity = UserHidden ? 0 : 1; }
+        else if (id == HotkeyHide) { UserHidden = !UserHidden; Opacity = UserHidden ? 0 : 1; SetClickable(!UserHidden && lastState?.Manual is not null); }
         else if (id >= HotkeyPick && id < HotkeyPick + AugmentSession.MaxOptions) PickRequested?.Invoke(id - HotkeyPick + 1);
         return IntPtr.Zero;
     }
@@ -113,6 +115,8 @@ internal sealed class LiveOverlay : Window, ILiveView
             return;
         }
         Render(state);
+        // Click-through except while record buttons are shown (still non-activating: the game keeps focus).
+        SetClickable(state.Manual is not null && !UserHidden);
         if (!IsVisible) Show();
         Dispatcher.BeginInvoke(DispatcherPriority.Loaded, () => Place(game));
     }
@@ -161,6 +165,14 @@ internal sealed class LiveOverlay : Window, ILiveView
         encoder.Frames.Add(BitmapFrame.Create(bitmap));
         using var file = File.Create(output);
         encoder.Save(file);
+    }
+
+    void SetClickable(bool on)
+    {
+        if (Handle == IntPtr.Zero || on == clickable) return;
+        clickable = on;
+        var style = GetWindowLong(Handle, GwlExStyle);
+        SetWindowLong(Handle, GwlExStyle, on ? style & ~WsExTransparent : style | WsExTransparent);
     }
 
     void Place(PixelRect game)
@@ -212,6 +224,42 @@ internal sealed class LiveOverlay : Window, ILiveView
                 bar.Children.Add(cell);
             }
             content.Children.Add(bar);
+            if (!string.IsNullOrWhiteSpace(s.ItemBasis)) content.Children.Add(Text("↳ " + Clip(s.ItemBasis!, 34), 11.5, Muted, top: 2));
+        }
+        if (s.Boots is { } boots)
+        {
+            var row = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 4, 0, 0) };
+            row.Children.Add(Text("鞋", 12, Brushes.Wheat, bold: true, top: 3));
+            var image = new Image { Width = 20, Height = 20, Margin = new Thickness(8, 0, 4, 0) };
+            row.Children.Add(image);
+            _ = LoadItemIconAsync(image, boots.Id);
+            row.Children.Add(Text(boots.Name + (string.IsNullOrWhiteSpace(boots.Reason) ? "" : " · " + Clip(boots.Reason, 12)), 12, Ink, top: 2));
+            content.Children.Add(row);
+        }
+        else if (s.BootsNote is { } note) content.Children.Add(Text("鞋 暂不出 · " + Clip(note, 20), 12, Muted, top: 4));
+        if (s.Tactics is { } tactics) content.Children.Add(Text("⚔ " + Clip(tactics, 34), 12.5, Ink, bold: true, top: 5));
+        if (s.Manual is { } manual)
+        {
+            content.Children.Add(Text(manual.Correction ? $"已记录 {manual.Recorded} · 记错了？点实际所选：" : $"第 {manual.Round} 轮选了哪个？点一下记录：",
+                12, Warn, bold: true, top: 6));
+            var buttons = new WrapPanel { Margin = new Thickness(0, 2, 0, 0) };
+            for (var i = 0; i < manual.Names.Length; i++)
+            {
+                var index = i + 1;
+                var chosen = manual.Correction && manual.Names[i] == manual.Recorded;
+                var button = new Border
+                {
+                    Background = new SolidColorBrush(chosen ? Color.FromArgb(220, 120, 95, 40) : Color.FromArgb(220, 40, 55, 75)),
+                    BorderBrush = new SolidColorBrush(Color.FromArgb(200, 200, 170, 90)), BorderThickness = new Thickness(1),
+                    CornerRadius = new CornerRadius(4), Padding = new Thickness(7, 3, 7, 3), Margin = new Thickness(0, 3, 6, 0),
+                    Cursor = System.Windows.Input.Cursors.Hand,
+                    Child = new TextBlock { Text = $"{index} {manual.Names[i]}", FontSize = 12.5, Foreground = Ink }
+                };
+                var round = manual.Round;
+                button.MouseLeftButtonUp += (_, e) => { e.Handled = true; ManualPickRequested?.Invoke(round, index); };
+                buttons.Children.Add(button);
+            }
+            content.Children.Add(buttons);
         }
         if (content.Children.Count == 0) content.Children.Add(Text(s.Busy ? s.Status + " ⏳" : s.Header, 12, Muted, top: 0));
     }

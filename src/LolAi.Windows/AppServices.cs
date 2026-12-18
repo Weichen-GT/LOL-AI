@@ -42,7 +42,7 @@ internal sealed class AppServices : IDisposable
         {
             var provider = new OpenAiResponsesProvider(aiHttp, OpenAi);
             OpenAiAnalyzer = new AugmentAnalyzer(provider, options);
-            OpenAiItems = new ItemAdvisor(provider, Math.Max(1, options.MaxCallsPerSession / 2 + 2));
+            OpenAiItems = new ItemAdvisor(provider, Math.Max(1, options.MaxCallsPerSession));
         }
     }
 
@@ -116,6 +116,11 @@ internal sealed class AppServices : IDisposable
             catch (Exception e) when (e is IOException or InvalidDataException or System.Text.Json.JsonException)
             {
                 warnings.Add($"海克斯装备关联文件无法读取（{e.Message}）；不使用该关联。");
+            }
+            try { DataDragon.ItemGroups = ItemGroups.Load(Path.Combine(ConfigDirectory, "item-groups.json")); }
+            catch (Exception e) when (e is IOException or InvalidDataException or System.Text.Json.JsonException)
+            {
+                warnings.Add($"装备互斥组文件无法读取（{e.Message}）；不检查同类装备互斥。");
             }
         }
         catch (Exception e) when (!ct.IsCancellationRequested)

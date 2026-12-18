@@ -63,6 +63,9 @@ public sealed class OpenAiResponsesProvider(HttpClient http, OpenAiOptions optio
         {
             ["model"] = options.Model,
             ["store"] = false,
+            // Static instructions come first and are identical per request kind: a stable key helps the
+            // automatic prompt cache route repeat requests to the same cached prefix (cheaper cached input).
+            ["prompt_cache_key"] = "lolai-" + request.SchemaName,
             ["max_output_tokens"] = request.MaxOutputTokens,
             ["instructions"] = request.Instructions,
             ["input"] = request.Input,
@@ -255,12 +258,43 @@ public sealed class FakeAiProvider : IAiProvider
                 ["reason"] = stats.Length > 0 ? Clip("规则匹配定位/阵容/海克斯：" + stats, 60) : "规则匹配（演示，非 AI）"
             });
         }
+        // Boots: the best-scored option (bootOptions are in rule order), with the reason from its stats.
+        var boots = new JsonObject { ["id"] = "", ["reason"] = "" };
+        if (root.TryGetProperty("bootOptions", out var bo) && bo.ValueKind == JsonValueKind.Array && bo.GetArrayLength() > 0)
+        {
+            var b = bo[0];
+            var bs = b.TryGetProperty("stats", out var bst) ? bst.GetString() ?? "" : "";
+            boots["id"] = b.GetProperty("id").GetString();
+            boots["reason"] = ItemAdvisor.BootsReason(bs);
+        }
         var result = new JsonObject
         {
-            ["items"] = picks, ["basis"] = "规则：按英雄定位、敌方伤害类型、已选海克斯和偏好打分（演示，非 AI）。",
+            ["items"] = picks, ["boots"] = boots, ["tactics"] = Tactics(root),
+            ["basis"] = "规则：按英雄定位、敌方伤害类型、已选海克斯和偏好打分（演示，非 AI）。",
             ["insufficientData"] = picks.Count < ItemAdvisor.Picks
         };
         return new AiResponse(result.ToJsonString(), new(request.Input.Length / 2, 0, 90, 0), null);
+    }
+
+    // Attack priority: squishy carries first (marksman, mage, assassin), tanks last; more items first within a role.
+    // Enemies arrive as "名字(Tag/Tag)[装备,装备]".
+    static string Tactics(JsonElement root)
+    {
+        var list = root.TryGetProperty("enemies", out var e) && e.GetArrayLength() > 0 ? e
+            : root.TryGetProperty("opponents", out var o) ? o : default;
+        if (list.ValueKind != JsonValueKind.Array || list.GetArrayLength() == 0) return "";
+        var enemies = list.EnumerateArray().Select(x => x.GetString() ?? "").Select(text =>
+        {
+            var open = text.IndexOf('(');
+            var close = text.IndexOf(')');
+            var name = open > 0 ? text[..open] : text;
+            var tags = open > 0 && close > open ? text[(open + 1)..close].Split('/') : [];
+            var items = text.IndexOf('[') is var at and >= 0 ? text[at..].Count(c => c == ',') + 1 : 0;
+            return (name, tags, items);
+        }).ToArray();
+        static int Squishy(string[] t) => t.FirstOrDefault() switch
+            { "Marksman" => 4, "Mage" => 3, "Assassin" => 3, "Support" => 2, "Fighter" => 1, _ => 0 };
+        return "集火 " + string.Join(" > ", enemies.OrderByDescending(x => Squishy(x.tags)).ThenByDescending(x => x.items).Select(x => x.name));
     }
 
     static string Clip(string s, int n) => s.Length <= n ? s : s[..n] + "…";
