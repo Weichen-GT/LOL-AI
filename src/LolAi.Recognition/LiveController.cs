@@ -24,9 +24,15 @@ public interface ILiveView
 
 public sealed record LiveCard(string Id, string Name, AugmentRarity Rarity, int? Rank, string? Strengths, string? Tradeoffs, string? Synergies);
 
+// Manual record buttons on the overlay: a round that closed without a detected pick (Correction=false), or a
+// recent automatic record that can be changed (Correction=true, Recorded = the recorded card's name).
+public sealed record ManualPick(int Round, string[] Names, bool Correction, string? Recorded);
+
 public sealed record LiveViewState(bool Visible, PixelRect? GameRect, string Header, string Status, LiveCard[] Cards,
     string? Recommendation, string? Basis, string[] Warnings, bool Busy, int? Round,
-    ItemPick[]? Items = null, string? ItemStatus = null, string? Usage = null, string? Reroll = null);
+    ItemPick[]? Items = null, string? ItemStatus = null, string? Usage = null, string? Reroll = null,
+    ItemPick? Boots = null, string? BootsNote = null, string? Tactics = null, ManualPick? Manual = null, string? Debug = null,
+    string? ItemBasis = null);
 
 // MinCards and the vertical band guard against HUD text (tooltips, scoreboard) that happens to
 // match an augment title: the selection screen shows several cards across the middle of the window.
@@ -65,10 +71,20 @@ public sealed class LiveController(ILiveSource source, ILiveView view, Screensho
     PixelRect[] cardTitles = [];
     (int Index, DateTimeOffset At)? pendingClick;
     (int Round, string[] Options, DateTimeOffset At)? lastAuto;
-    static readonly TimeSpan ClickToClose = TimeSpan.FromSeconds(8), CorrectionWindow = TimeSpan.FromSeconds(90);
+    static readonly TimeSpan ClickToClose = TimeSpan.FromSeconds(15), CorrectionWindow = TimeSpan.FromSeconds(90),
+        CorrectionButtons = TimeSpan.FromSeconds(25);
+    // Rounds whose screen closed without a detected pick: recorded later with the overlay buttons or hotkeys.
+    readonly List<(int Round, string[] Options)> unrecorded = [];
+    DateTimeOffset closedAt = DateTimeOffset.MinValue;
+    static readonly TimeSpan RerollGap = TimeSpan.FromSeconds(10), ButtonsFor = TimeSpan.FromMinutes(3);
+    string? clickNote;
+    string? tactics;   // attack priority, fixed for the game
     DateTimeOffset clock;
     DateTimeOffset lastItemRefresh = DateTimeOffset.MinValue;
-    static readonly TimeSpan ItemRefreshInterval = TimeSpan.FromSeconds(90);
+    static readonly TimeSpan ItemRefreshInterval = TimeSpan.FromMinutes(1);
+    string? aiAugmentKey;   // confirmed augments at the last AI item request
+    // Raised with the frame when a round shows fewer than three cards (saved locally to diagnose a missed card).
+    public event Action<GameFrame, int>? FewCards;
     // Item advice: refreshed when enemies, completed items or confirmed augments change, or on request.
     string? itemKey;
     ItemAdvice? itemAdvice;
@@ -170,6 +186,10 @@ public sealed class LiveController(ILiveSource source, ILiveView view, Screensho
         {
             Session = new AugmentSession(catalog.Version, key, startedFromFirstRound: next.GameTime < 90);
             abilitySlots.Clear();
+            unrecorded.Clear();
+            lastAuto = null;
+            tactics = null;
+            aiAugmentKey = null;
             tracker.Reset();
             analysisCts?.Cancel();
             outcome = null;
@@ -196,16 +216,23 @@ public sealed class LiveController(ILiveSource source, ILiveView view, Screensho
             case LiveEventKind.NewRound:
             case LiveEventKind.Reroll:
             {
+                // The reroll animation can hide the cards long enough to look like a closed screen: a "new" set that
+                // appears soon after an unrecorded close and keeps all but one card is the same round, rerolled.
+                var sameRound = ev.Kind == LiveEventKind.NewRound && snap.OpenRound is int still && unrecorded.Any(u => u.Round == still) &&
+                    clock - closedAt <= RerollGap && ev.Options.Intersect(snap.Options).Count() >= Math.Max(1, snap.Options.Length - 1);
+                if (sameRound) unrecorded.RemoveAll(u => u.Round == snap.OpenRound);
                 var lastRound = Math.Max(snap.OpenRound ?? 0, snap.Confirmed.Length == 0 ? 0 : snap.Confirmed.Max(c => c.Round));
-                var round = ev.Kind == LiveEventKind.Reroll && snap.OpenRound is int open ? open : lastRound + 1;
+                var round = (ev.Kind == LiveEventKind.Reroll || sameRound) && snap.OpenRound is int open ? open : lastRound + 1;
                 pendingClick = null;   // a reroll click must never count as a pick
                 try { session.ObserveOptions(round, ev.Options); }
                 catch (Exception e) when (e is InvalidOperationException or ArgumentException) { status = "无法记录选项：" + e.Message; return; }
-                status = ev.Kind == LiveEventKind.Reroll ? $"第 {round} 轮 · 已重随，重新分析…" : $"第 {round} 轮 · 分析中…";
+                status = ev.Kind == LiveEventKind.Reroll || sameRound ? $"第 {round} 轮 · 已重随，重新分析…" : $"第 {round} 轮 · 分析中…";
+                if (ev.Options.Length < 3 && lastFrame is { } few) FewCards?.Invoke(few, round);
                 StartAnalysis(ct);
                 break;
             }
             case LiveEventKind.ScreenClosed:
+                closedAt = clock;
                 if (snap.OpenRound is int r && pendingClick is { } click && clock - click.At <= ClickToClose &&
                     click.Index < snap.Options.Length && session.TryConfirm(r, snap.Revision, snap.Options[click.Index]))
                 {
@@ -213,10 +240,16 @@ public sealed class LiveController(ILiveSource source, ILiveView view, Screensho
                     analysisCts?.Cancel();
                     busy = false;
                     outcome = null;
-                    status = $"已自动记录第 {r} 轮：{catalog.DisplayName(snap.Options[click.Index])}（如有误，按 Alt+Shift+数字键更正）";
+                    status = $"已自动记录第 {r} 轮：{catalog.DisplayName(snap.Options[click.Index])}（如有误，点悬浮框按钮或按 Alt+Shift+数字键更正）";
+                    itemKey = null;
                 }
-                else
-                    status = snap.OpenRound is int open2 ? $"第 {open2} 轮选择界面已关闭 · 按 Alt+Shift+数字键（1–4）记录所选" : "对局中 · 等待海克斯选择界面";
+                else if (snap.OpenRound is int open2)
+                {
+                    unrecorded.RemoveAll(u => u.Round == open2);
+                    unrecorded.Add((open2, snap.Options));
+                    status = $"第 {open2} 轮未识别到所选 · 点悬浮框里的海克斯记录（或 Alt+Shift+数字键）";
+                }
+                else status = "对局中 · 等待海克斯选择界面";
                 pendingClick = null;
                 break;
         }
@@ -263,7 +296,7 @@ public sealed class LiveController(ILiveSource source, ILiveView view, Screensho
         }
         var champ = dataDragon?.FindChampion(key);
         var pref = preferences.FirstOrDefault(p => p.ChampionKey.Equals(key, StringComparison.OrdinalIgnoreCase));
-        var items = self.ItemIds.Select(id => dataDragon?.Item(id) ?? new ItemRef(id, null, false));
+        var items = self.ItemIds.Select(id => dataDragon?.Item(dataDragon.Canonical(id)) ?? new ItemRef(id, null, false));
         if (!abilities.TryGetValue(key, out var kit) && dataDragon is not null)
         {
             try { kit = await dataDragon.AbilitiesAsync(key, ct); } catch (Exception) when (!ct.IsCancellationRequested) { kit = []; }
@@ -274,12 +307,14 @@ public sealed class LiveController(ILiveSource source, ILiveView view, Screensho
             try { spells = await dataDragon.SpellTimingsAsync(key, ct); } catch (Exception) when (!ct.IsCancellationRequested) { spells = []; }
             spellTimings[key] = spells;
         }
-        var itemUltimateHaste = dataDragon is null ? 0 : self.ItemIds.Select(dataDragon.CompletedItem).OfType<ItemInfo>().Sum(UltimatePlanner.UltimateHaste);
+        var itemUltimateHaste = Completed(self).Sum(UltimatePlanner.UltimateHaste);
         // Projection runs the simulator (CPU): keep it off the caller's thread.
         return await Task.Run(() => AnalysisContext.Build(catalog, session.Snapshot(), new ChampionFact(key, champ?.Name, ult, kit, spells, itemUltimateHaste, dataDragon?.Profile(key)), g.SelfLevel is >= 1 and <= 30 ? g.SelfLevel : null,
             g.Allies.Select(p => p.ChampionKey), g.Enemies.Select(p => p.ChampionKey), items, pref, null, g.SelfStats,
             g.UltimateRank is >= 0 and <= 3 ? g.UltimateRank : null, abilitySlots), ct);
     }
+
+    ItemInfo[] Completed(Player p) => dataDragon is null ? [] : [.. p.ItemIds.Select(dataDragon.Canonical).Select(dataDragon.CompletedItem).OfType<ItemInfo>()];
 
     // Hotkey (Alt+Shift+I): refresh item advice now even if nothing changed.
     public void RequestItems(CancellationToken ct = default) => MaybeRefreshItems(force: true, ct);
@@ -288,24 +323,34 @@ public sealed class LiveController(ILiveSource source, ILiveView view, Screensho
     {
         if (itemAdvisor is null || dataDragon is null || game?.Self is not { } self || Session is not { } session || !itemTask.IsCompleted) return;
         var snap = session.Snapshot();
-        var owned = self.ItemIds.Where(id => dataDragon.CompletedItem(id) is not null).Order();
-        // Enemy completed items matter only when the enemy team is considered (not for ultimate-priority champions).
+        var owned = Completed(self).Select(i => i.Id).Order();
+        // Enemy items matter only when the enemy team is considered (not for ultimate-priority champions), and only as
+        // the team profile the rules use (damage type, armor/resist stacking, healing): a new item of the same kind
+        // does not change the advice, so it does not trigger a refresh.
         var ignoresEnemies = Preferences.UltimatePriority(preferences.FirstOrDefault(p => p.ChampionKey.Equals(session.ChampionKey, StringComparison.OrdinalIgnoreCase)));
-        var enemies = game.Enemies.OrderBy(e => e.ChampionKey, StringComparer.Ordinal).Select(e => ignoresEnemies ? e.ChampionKey
-            : e.ChampionKey + ":" + string.Join("+", e.ItemIds.Where(id => dataDragon.CompletedItem(id) is not null).Order()));
-        var key = string.Join("|", string.Join(",", enemies),
-            string.Join(",", owned), string.Join(",", snap.Confirmed.Select(c => c.Id)));
+        var enemyItems = game.Enemies.SelectMany(e => Completed(e)).ToArray();
+        int Count(params string[] tags) => enemyItems.Count(i => i.Tags.Any(tags.Contains));
+        var enemies = string.Join(",", game.Enemies.Select(e => e.ChampionKey).Order(StringComparer.Ordinal)) +
+            (ignoresEnemies ? "" : $":ap{Count("SpellDamage") / 3}ad{Count("Damage", "CriticalStrike") / 3}ar{Count("Armor") / 2}mr{Count("SpellBlock") / 2}" +
+                $"heal{game.Enemies.Count(e => Completed(e).Any(i => i.Tags.Any(t => t is "LifeSteal" or "SpellVamp" or "HealthRegen")))}");
+        var ownKey = string.Join(",", owned) + "|" + string.Join(",", snap.Confirmed.Select(c => c.Id));
+        var key = enemies + "|" + ownKey;
         if (!force && key == itemKey) return;
-        var augmentsChanged = itemKey is null || !itemKey.EndsWith("|" + string.Join(",", snap.Confirmed.Select(c => c.Id)), StringComparison.Ordinal);
-        if (!force && !augmentsChanged && clock - lastItemRefresh < ItemRefreshInterval) return;   // retried on a later tick
+        // Own completed items or augments: refresh now. Enemy profile only: at most once a minute.
+        var ownChanged = itemKey is null || !itemKey.EndsWith("|" + ownKey, StringComparison.Ordinal);
+        if (!force && !ownChanged && clock - lastItemRefresh < ItemRefreshInterval) return;   // retried on a later tick
         lastItemRefresh = clock;
         itemKey = key;
-        itemStatus = "出装建议生成中…";
+        // Owner decision: the AI is asked only when a new augment is confirmed (or on the hotkey); everything else
+        // (game start, bought items, enemy items) is local rule scoring on top of the last AI advice: no tokens.
+        var augmentKey = string.Join(",", snap.Confirmed.Select(c => c.Id));
+        var useAi = force || (snap.Confirmed.Length > 0 && augmentKey != aiAugmentKey);
+        if (useAi) { aiAugmentKey = augmentKey; itemStatus = "出装建议生成中…"; }
         var g = game;
-        itemTask = RecommendItemsAsync(g, session.ChampionKey, snap, ct);
+        itemTask = RecommendItemsAsync(g, session.ChampionKey, snap, useAi, ct);
     }
 
-    async Task RecommendItemsAsync(GameSession g, string championKey, AugmentSnapshot snap, CancellationToken ct)
+    async Task RecommendItemsAsync(GameSession g, string championKey, AugmentSnapshot snap, bool useAi, CancellationToken ct)
     {
         try
         {
@@ -317,20 +362,39 @@ public sealed class LiveController(ILiveSource source, ILiveView view, Screensho
             TeamMember Member(Player p, bool withItems)
             {
                 var c = dataDragon!.FindChampion(p.ChampionKey);
-                var built = withItems ? p.ItemIds.Select(dataDragon.CompletedItem).OfType<ItemInfo>().ToArray() : [];
+                var built = withItems ? Completed(p) : [];
                 return new(p.ChampionKey, c?.Tags ?? [], c?.Attack ?? 0, c?.Magic ?? 0,
-                    built.Length == 0 ? null : [.. built.SelectMany(i => i.Tags)], built.Length == 0 ? null : [.. built.Select(i => i.Name)]);
+                    built.Length == 0 ? null : [.. built.SelectMany(i => i.Tags)], built.Length == 0 ? null : [.. built.Select(i => i.Name)], c?.Name);
             }
             var champ = dataDragon!.FindChampion(championKey);
             var augments = snap.Confirmed.Where(c => catalog.Get(c.Id) is not null)
                 .Select(c => AbilityAugments.Fact(catalog, c.Id, abilitySlots)).ToArray();
             var context = ItemAdvisor.BuildContext(catalog.Data.Patch, new ChampionFact(championKey, champ?.Name, ult), champ?.Tags ?? [],
                 g.SelfLevel, g.SelfStats, [.. g.Allies.Select(p => Member(p, false))], [.. g.Enemies.Select(p => Member(p, true))],
-                [.. g.Self!.ItemIds.Select(dataDragon.Item)], augments,
-                preferences.FirstOrDefault(p => p.ChampionKey.Equals(championKey, StringComparison.OrdinalIgnoreCase)), dataDragon.CompletedItems, dataDragon.AugmentItems);
+                [.. g.Self!.ItemIds.Select(dataDragon.Canonical).Select(dataDragon.Item)], augments,
+                preferences.FirstOrDefault(p => p.ChampionKey.Equals(championKey, StringComparison.OrdinalIgnoreCase)), dataDragon.CompletedItems, dataDragon.AugmentItems, dataDragon.ItemGroups);
+            // Previous picks the player has started (owns components of) stay first.
+            var building = ItemAdvisor.Building(itemAdvice?.Picks.Select(p => p.Id) ?? [], g.Self!.ItemIds.Select(dataDragon.Canonical), dataDragon.CompletedItem);
+            if (building.Length > 0) context = context with { Building = building };
+            if (!useAi)
+            {
+                var local = ItemAdvisor.RuleAdvice(context, itemAdvice, dataDragon.CompletedItems);
+                tactics ??= local.Tactics;   // owner decision: the attack priority is set once per game and never changes
+                itemAdvice = local with { Tactics = tactics };
+                return;
+            }
+            // Keep advice stable: the model sees its last picks (still unowned) and changes them only for a clear reason.
+            var previous = itemAdvice?.Picks.Where(p => context.Candidates.Any(c => c.Id == p.Id)).Select(p => p.Id).ToArray();
+            if (previous is { Length: > 0 }) context = context with { Previous = previous };
             var result = await itemAdvisor!.RecommendAsync(context, ct);
             if (Session?.ChampionKey != championKey) return;
-            if (result.Advice is not null) itemAdvice = result.Advice;
+            if (result.Advice is { } advice)
+            {
+                tactics ??= advice.Tactics;
+                itemAdvice = ItemAdvisor.KeepBuilding(advice, context) with { Tactics = tactics };
+            }
+            else if (itemAdvice is null)   // AI unavailable or over budget: local advice instead of nothing
+                itemAdvice = ItemAdvisor.RuleAdvice(context, null, dataDragon.CompletedItems) with { Tactics = tactics };
             itemStatus = result.Ok ? null : result.Message;
         }
         catch (OperationCanceledException) { }
@@ -339,8 +403,9 @@ public sealed class LiveController(ILiveSource source, ILiveView view, Screensho
     }
 
     // Hotkey: the user states which card they actually picked (1-based screen order).
-    // Maps passive clicks onto the last recognized card columns. A click on the card body is a pick
-    // candidate; a click below the card (reroll button) clears it.
+    // Maps passive clicks onto the last recognized card columns: any click in a card's column, from well above
+    // its title (icon) to well below it (description), is a pick candidate. A click on a reroll button changes
+    // that card, and the reroll event clears the candidate, so a low click never needs to be rejected here.
     void ProcessClicks(PixelRect game)
     {
         foreach (var click in source.TakeClicks())
@@ -350,15 +415,18 @@ public sealed class LiveController(ILiveSource source, ILiveView view, Screensho
             var spacing = cardTitles.Length > 1
                 ? cardTitles.Zip(cardTitles.Skip(1), (a, b) => b.CenterX - a.CenterX).Average()
                 : cardTitles[0].Width * 2.2;
+            var hit = -1;
             for (var i = 0; i < cardTitles.Length; i++)
             {
                 var t = cardTitles[i];
                 if (Math.Abs(x - t.CenterX) > spacing / 2) continue;
                 var h = Math.Max(8, t.Height);
-                if (y >= t.Y - 7 * h && y <= t.Bottom + 7 * h) pendingClick = (i, click.At);
-                else if (y > t.Bottom + 7 * h) pendingClick = null;   // reroll button area
+                if (y >= t.Y - 12 * h && y <= t.Bottom + 14 * h) { pendingClick = (i, click.At); hit = i; }
                 break;
             }
+            // Diagnostics (live.log): click position relative to the card titles, no image data.
+            clickNote = $"click({x},{y})→{(hit < 0 ? "-" : (hit + 1).ToString())} titles=" +
+                string.Join(";", cardTitles.Select(t => $"{t.CenterX:0},{t.Y:0},h{t.Height:0}"));
         }
     }
 
@@ -379,15 +447,52 @@ public sealed class LiveController(ILiveSource source, ILiveView view, Screensho
             Publish(lastFrame);
             return true;
         }
+        // The open selection screen comes first; otherwise the latest round that closed without a recorded pick.
+        if (!tracker.ScreenVisible && unrecorded.Count > 0) return RecordManual(unrecorded[^1].Round, index);
         if (snap.OpenRound is not int round || index < 1 || index > snap.Options.Length) return false;
         var id = snap.Options[index - 1];
         if (!session.TryConfirm(round, snap.Revision, id)) return false;
+        unrecorded.RemoveAll(u => u.Round == round);
         analysisCts?.Cancel();
         busy = false;
         outcome = null;
+        itemKey = null;
         status = $"已记录第 {round} 轮：{catalog.DisplayName(id)}";
         Publish(lastFrame);
         return true;
+    }
+
+    // Overlay button: record (or correct) the pick of `round` as its `index`-th card (1-based screen order).
+    public bool RecordManual(int round, int index)
+    {
+        if (Session is not { } session) return false;
+        if (lastAuto is { } auto && auto.Round == round && unrecorded.All(u => u.Round != round)) return ConfirmChoice(index);
+        var pending = unrecorded.FirstOrDefault(u => u.Round == round);
+        if (pending.Options is null || index < 1 || index > pending.Options.Length) return false;
+        var id = pending.Options[index - 1];
+        var snap = session.Snapshot();
+        var ok = snap.OpenRound == round ? session.TryConfirm(round, snap.Revision, id) : session.ConfirmManual(round, id);
+        if (!ok) return false;
+        unrecorded.RemoveAll(u => u.Round == round);
+        if (snap.OpenRound == round) { analysisCts?.Cancel(); busy = false; outcome = null; }
+        itemKey = null;
+        status = $"已记录第 {round} 轮：{catalog.DisplayName(id)}";
+        Publish(lastFrame);
+        return true;
+    }
+
+    ManualPick? Manual()
+    {
+        if (tracker.ScreenVisible || Session is not { } session) return null;
+        if (unrecorded.Count > 0 && clock - closedAt <= ButtonsFor)
+        {
+            var (round, options) = unrecorded[^1];
+            return new(round, [.. options.Select(catalog.DisplayName)], false, null);
+        }
+        if (lastAuto is { } auto && clock - auto.At <= CorrectionButtons &&
+            session.Snapshot().Confirmed.FirstOrDefault(c => c.Round == auto.Round) is { } recorded)
+            return new(auto.Round, [.. auto.Options.Select(catalog.DisplayName)], true, catalog.DisplayName(recorded.Id));
+        return null;
     }
 
     void Publish(GameFrame? frame)
@@ -414,7 +519,9 @@ public sealed class LiveController(ILiveSource source, ILiveView view, Screensho
             (game?.SelfLevel is int lvl ? $" Lv{lvl}" : "") + (snap is null ? "" : $" · 已记录 {snap.Confirmed.Length} 个海克斯" + (snap.HistoryComplete ? "" : "（不完整）"));
         var extra = outcome?.Result?.Warnings ?? [];
         view.Update(new(frame is { Foreground: true } && Session is not null, frame?.ScreenRect, header, status, cards,
-            recommendation, basis, [.. warnings, .. extra], busy, snap?.OpenRound, itemAdvice?.Picks, itemStatus, UsageSummary(), reroll));
+            recommendation, basis, [.. warnings, .. extra], busy, snap?.OpenRound, itemAdvice?.Picks, itemStatus, UsageSummary(), reroll,
+            itemAdvice?.Boots, itemAdvice?.BootsNote, itemAdvice?.Tactics, Manual(),
+            $"own={string.Join(",", self?.ItemIds ?? [])} {clickNote}", itemAdvice?.Basis));
     }
 
     public string UsageSummary()
@@ -422,7 +529,8 @@ public sealed class LiveController(ILiveSource source, ILiveView view, Screensho
         var a = analyzer.SessionUsage;
         var i = itemAdvisor?.SessionUsage ?? AiUsage.Zero;
         var calls = analyzer.CallsThisSession + (itemAdvisor?.CallsThisSession ?? 0);
-        return $"AI 请求 {calls} 次（海克斯 {analyzer.CallsThisSession}，出装 {itemAdvisor?.CallsThisSession ?? 0}）· 输入 {a.InputTokens + i.InputTokens} · 输出 {a.OutputTokens + i.OutputTokens} tokens";
+        return $"AI 请求 {calls} 次（海克斯 {analyzer.CallsThisSession}，出装 {itemAdvisor?.CallsThisSession ?? 0}）· 输入 {a.InputTokens + i.InputTokens}" +
+            $"（缓存 {a.CachedInputTokens + i.CachedInputTokens}）· 输出 {a.OutputTokens + i.OutputTokens} tokens";
     }
 
     // 32x18 grayscale thumbnail packed as luminance values, for cheap change detection.

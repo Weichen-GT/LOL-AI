@@ -1,0 +1,16 @@
+{
+  "schemaVersion": 1,
+  "patch": "16.24",
+  "source": "Item groups with mMaxGroupOwnable from CommunityDragon 16.24 game/items.cdtb.bin.json (ItemGroup objects and each ItemData's mItemGroups), restricted to completed items sold on map 12 (Data Dragon 16.24.1). Boots are limited by the Boots tag in code. augmentMax: a confirmed augment that raises the limit (the bin's 3-hydra group, matching the Quest_UltraHydra text).",
+  "groups": [
+    { "id": "Hydra", "name": "九头蛇", "max": 1, "items": [3074, 6698, 3748, 6631, 226668], "augmentMax": { "Quest_UltraHydra": 3 } },
+    { "id": "LastWhisper", "name": "最后耳语", "max": 1, "items": [3071, 3302, 3033, 3036, 6694] },
+    { "id": "VoidPen", "name": "虚空穿透", "max": 1, "items": [3302, 3137, 8010, 3135] },
+    { "id": "ImmolateItems", "name": "献祭", "max": 1, "items": [223069, 6664, 3068] },
+    { "id": "TearItems", "name": "女神之泪", "max": 1, "items": [3119, 3003, 3004] },
+    { "id": "LifelineItems", "name": "生命线", "max": 1, "items": [2525, 3156, 3053, 6673, 3003] },
+    { "id": "GuardianItems", "name": "保卫者", "max": 1, "items": [2051, 3184, 3112, 3177] },
+    { "id": "Spellblade", "name": "咒刃", "max": 1, "items": [3078, 2510, 6662, 3508, 3100] },
+    { "id": "Annul", "name": "法术护盾", "max": 1, "items": [3814, 3102] }
+  ]
+}

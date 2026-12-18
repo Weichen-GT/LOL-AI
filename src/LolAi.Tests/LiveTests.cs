@@ -115,6 +115,7 @@ internal static class LiveTests
                 T.Check(s.Cards.Single(x => x.Id == "ARAM_SkilledSniper").Rank == 3, "non-ultimate ranked last");
                 T.Check(s.GameRect == new PixelRect(100, 50, 1920, 1080), "overlay anchored to game rect");
                 await live.PendingItems;
+                T.Check(view.Last!.Items is { Length: 3 } && view.Last.Tactics is not null && itemFake.Calls == 0, "game start: local item advice, no AI call");
                 live.RequestItems();
                 await live.PendingItems;
                 T.Check(view.Last!.Items is { Length: 3 } its && its.All(i => i.Id != 3031), "item advice shown, owned item excluded");
@@ -134,7 +135,7 @@ internal static class LiveTests
                 source.Frame = single;
                 await Tick();
                 T.Check(live.Session!.Snapshot().OpenRound == 1, "a lone matching title (e.g. HUD tooltip) never opens a round");
-                T.Check(view.Last!.Status.Contains("已关闭"), "screen closed: " + view.Last.Status);
+                T.Check(view.Last!.Status.Contains("未识别到所选") && view.Last.Manual is { Round: 1, Correction: false, Names.Length: 3 }, "screen closed, record buttons: " + view.Last.Status);
                 T.Check(live.ConfirmChoice(1) && live.Session!.Snapshot().Confirmed.Single().Id == "ARAM_UltimateRevolution", "hotkey records pick");
                 await Tick();
                 T.Equal(2, itemFake.Calls, "confirmed augment refreshes item advice");
@@ -158,21 +159,41 @@ internal static class LiveTests
                 await Tick();
                 T.Check(view.Last!.Round == 4 && source.Watching, "round 4 open; click watch on");
                 var titles = live.LastReport!.Cards.Select(k => k.TitleBounds).ToArray();
-                // Reroll-button area below card 1 is ignored; a click on card 2's icon counts.
+                // A click low on card 1 (description), then on card 2's icon: the last click counts.
                 source.Clicks.Add(new(100 + (int)titles[0].CenterX, 50 + titles[0].Bottom + 9 * titles[0].Height, now));
                 source.Clicks.Add(new(100 + (int)titles[1].CenterX, 50 + titles[1].Y - 3 * titles[1].Height, now));
                 source.Frame = empty; await Tick(); await Tick();
                 var last = live.Session!.Snapshot().Confirmed.Last();
                 T.Check(last.Round == 4 && last.Id == "ARAM_SkilledSniper" && view.Last!.Status.Contains("自动记录"), "auto-recorded from click: " + view.Last.Status);
                 T.Check(!source.Watching, "click watch off after the screen closed");
+                T.Check(view.Last!.Manual is { Round: 4, Correction: true, Recorded: not null }, "correction buttons after an automatic record");
                 T.Check(live.ConfirmChoice(3) && live.Session.Snapshot().Confirmed.Last() is { Round: 4, Id: "ARAM_CelestialBody" }, "hotkey corrects the automatic record");
 
-                // A click on the reroll button only, then close: nothing auto-recorded.
+                // A click on a reroll button changes that card: the reroll clears the click, nothing auto-recorded.
                 source.Frame = round2; await Tick();
                 var t2 = live.LastReport!.Cards[0].TitleBounds;
-                source.Clicks.Add(new(100 + (int)t2.CenterX, 50 + t2.Bottom + 9 * t2.Height, now));
+                source.Clicks.Add(new(100 + (int)t2.CenterX, 50 + t2.Bottom + 20 * t2.Height, now));
+                source.Frame = reroll; await Tick();
                 source.Frame = empty; await Tick(); await Tick();
-                T.Check(live.Session.Snapshot().OpenRound == 5 && view.Last!.Status.Contains("记录所选"), "reroll click is not a pick");
+                T.Check(live.Session.Snapshot().OpenRound == 5 && view.Last!.Manual is { Round: 5, Correction: false }, "reroll click is not a pick; buttons shown");
+                // Overlay button records it later, even after the next round has opened and closed (rounds are minutes apart).
+                for (var i = 0; i < 4; i++) await Tick();
+                source.Frame = round1; await Tick();
+                source.Frame = empty; await Tick(); await Tick();
+                T.Check(view.Last!.Manual is { Round: 6 }, "latest unrecorded round first");
+                T.Check(live.RecordManual(6, 2) && view.Last!.Manual is { Round: 5 }, "round 6 recorded by button; round 5 next");
+                var taken = live.Session.Snapshot().Confirmed.Select(x => x.Id).ToHashSet();
+                var free = Array.FindIndex(view.Last!.Manual!.Names, n => !taken.Any(id => c.DisplayName(id) == n)) + 1;
+                T.Check(!live.RecordManual(5, 99) && free > 0 && live.RecordManual(5, free) && view.Last!.Manual is null, "round 5 recorded late");
+                var rounds = live.Session.Snapshot().Confirmed.Select(x => x.Round).ToArray();
+                T.Check(rounds.SequenceEqual([1, 2, 3, 4, 5, 6]) && live.Session.Snapshot().HistoryComplete, "complete history: " + string.Join(",", rounds));
+
+                // Reroll animation hides the cards briefly: the set reappearing with one card changed is the same round.
+                source.Frame = round1; await Tick();
+                var r7 = view.Last!.Round;
+                source.Frame = empty; await Tick(); await Tick();
+                source.Frame = reroll; await Tick();
+                T.Check(view.Last!.Round == r7 && view.Last.Cards.Any(x => x.Id == "ARAM_StuckInHereWithMe") && view.Last.Manual is null, $"reroll after a brief close stays round {r7}: {view.Last.Round} {view.Last.Status}");
 
                 source.Foreground = false;
                 await Tick();

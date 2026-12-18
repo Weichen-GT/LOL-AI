@@ -125,7 +125,7 @@ dotnet run --project src/LolAi.OcrProbe -- <screenshot.png> [--dump]
 dotnet run --project src/LolAi.Probe -- --catalog            # build/inspect patch catalog
 dotnet run --project src/LolAi.AiProbe                       # one billable synthetic request (user key)
 dotnet run --project src/LolAi.Windows -- --overlay          # static demo overlay
-src\LolAi.Windows\bin\Release\net10.0-windows10.0.19041.0\LolAi.Windows.exe --overlay-preview out.png [background.png] [--reroll]
+src\LolAi.Windows\bin\Release\net10.0-windows10.0.19041.0\LolAi.Windows.exe --overlay-preview out.png [background.png] [--reroll] [--manual]
 ```
 API key configured locally; never request it in chat.
 
@@ -183,6 +183,35 @@ Evidence: `dotnet run --project src/LolAi.Tests` → 64 passed (new: direction l
 Offline removal (owner decision 2026-12-17: "离线的feature可以删掉"): deleted `AnalysisWindow.cs` (offline screenshot/JSON-import analysis UI), `Overlay.cs` (static demo overlay), `AssetCatalog.cs` (used only by the demo) and the `--offline`, `--overlay` and `--smoke-test` modes, plus the unused `AppServices.Pricing`. CI's UI smoke step now runs `--overlay-preview` and checks the PNG. The shared pipeline (catalog, OCR recognizer, session, analyzers, Probe/OcrProbe/AiProbe dev tools) is kept, because the live overlay uses it.
 Glanceable overlay (owner: "尽量减少说明，直接给建议"): the panel shows "选 X" with the card icon, one reason of at most 24 characters, the other cards on one line, and items as one row of icons and names. Per-card strengths and trade-offs, status text and the hotkey hint are no longer shown. Width is 330 px; the preview panel is about 330×120 px on 1080p (was about 380×410). Prompts ask for at most 20 characters per field and a verdict-style `rankingBasis` that includes skill points (`augment-live-v9`), and item reasons of at most 12 characters (`items-v4`).
 Not done: no dedicated skill-order field in the overlay; skill points reach the model only through `combos`.
+
+### 2026-12-17 — token saving: AI items only on new augments, rule shortcut, components (Claude Code)
+
+- Items (owner decision): the AI is asked only when a new augment is confirmed (or Alt+Shift+I). Game start, bought items and enemy changes use `ItemAdvisor.RuleAdvice` (no tokens): keeps the last picks still buyable, refills in rule order, and lets an enemy-driven counter item (top 3 only because of enemy items) replace the third pick. Enemy-profile refresh at most once a minute.
+- Components: `ItemInfo.Parts` (recipe tree from Data Dragon `from`). Previous picks the player owns components of are "building": first in local advice, sent to the model as `building`, and put back first if a model answer drops them (`KeepBuilding`). Prompt `items-v10`.
+- Attack priority comes from the rules at game start and stays fixed.
+- Augments: `AugmentAnalyzer.RuleShortcut` answers without a request when exactly one card raises ultimate frequency (ultimate priority) or fits the build (otherwise) and all others are unrelated or worse, with no special-playstyle combos.
+- OpenAI: `prompt_cache_key` = `lolai-<schema>` (static instructions first); cached input shown in the usage line. Verified accepted by the API: `dotnet run --project src/LolAi.AiProbe -- --items` → OK (input 2310, output 106).
+- Evidence: `dotnet run --project src/LolAi.Tests` → 74 passed (new: local advice/refill/building, no AI call at game start, rule shortcut with no request).
+
+### 2026-12-17 — second real-game test: owned items, advice churn, reroll split (Claude Code)
+
+Second game (live.log from line 121): auto pick recording worked (4 of 4 real rounds), but advice changed every ~2 min, owned items were not excluded, and a reroll whose animation hid the cards for two frames was split into a fake unrecorded round 2 (all later rounds numbered +1, buttons shown all game).
+- `DataDragon.Canonical`: mode copies (22xxxx/77xxxx) count as the same-named map-12 item; own item IDs now logged (`own=`) to confirm the real IDs next game.
+- Refresh: own completed items/augments → now; enemy changes only as a team profile (AP/AD item thirds, armor/resist pairs, healers), at most every 4 min. Last unowned picks sent as `previous` (keep unless clearly changed); not part of the cache hash.
+- A "new round" within 10 s of an unrecorded close that keeps all but one card is the same round (reroll). Record buttons hide 3 min after the close (hotkeys still work).
+- Item reason line (`basis`, ≤30 字) shown under the items. Tactics = attack priority “集火 A > B > …”, set once per game (owner decision). Prompt `items-v9`.
+- Evidence: `dotnet run --project src/LolAi.Tests` → 72 passed (new checks: canonical IDs, reroll after brief close, fixed attack-priority format).
+
+### 2026-12-17 — first real-game test fixes: pick recording, item groups, boots, tactics (Claude Code)
+
+Real Mayhem game (live.log): only 1 of 5 picks auto-recorded; round 5 showed 2 of 3 cards; item advice hit its 8-call cap by round 3; no boots; advice paired 多米尼克 + 致死宣告 + 黑色切割者 (one Last Whisper item allowed).
+- Pick recording: a click anywhere in a card's column (title −12h … +14h) is a candidate; low clicks no longer clear it (a reroll clears it via the reroll event); click-to-close window 15 s. Rounds that close unrecorded get overlay buttons (one per card; window stops being click-through only while shown, still non-activating) and stay recordable after later rounds; correction buttons for 25 s after an auto record. Click position vs titles logged to live.log.
+- Rounds with fewer than 3 cards save the frame locally to `%LOCALAPPDATA%/LolAi/frames` (max 6 per session, never uploaded) to diagnose the missed card.
+- `config/item-groups.json`: one-of-a-kind groups from CommunityDragon 16.24 `items.cdtb.bin.json` (mMaxGroupOwnable): 九头蛇 (3 with Quest_UltraHydra), 最后耳语, 虚空穿透, 献祭, 女神之泪, 生命线, 保卫者, 咒刃, 法术护盾. Owned-group conflicts removed from candidates; a second pick from one group is replaced in rule order with a warning.
+- Boots decided separately (`boots`: which pair or none + when), shown as a 鞋 row; tactics line (`tactics`: focus order) shown as ⚔ row; enemies carry localized names. Prompt `items-v6`.
+- Budgets: augment analyses 24 per game (`LOLAI_MAX_CALLS`), item advice the same; item refresh on enemy-item changes every 120 s.
+- Evidence: `dotnet run --project src/LolAi.Tests` → 72 passed, 0 failed (new: item groups/boots/tactics; manual buttons, late recording, reroll click); `LolAi.Windows --overlay-preview out.png --manual` renders boots, tactics and buttons readably.
+- Not verified: the wider click area and the buttons in a real game; why round 5 lost a card (needs a saved frame).
 
 ### 2026-12-17 — augment fit, reroll advice, enemy-aware items (Claude Code)
 Owner request: augment gaps 1, 2, 3, 5 and item gap 4 from the completeness review.

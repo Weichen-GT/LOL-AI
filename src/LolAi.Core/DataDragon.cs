@@ -14,7 +14,11 @@ public sealed record ItemRef(int Id, string? Name, bool Verified);
 // Ultimate: passive text about the ultimate (ultimate haste, refunds) — not part of the stat block.
 // RequiredChampion: champion-exclusive items (e.g. Kalista, Gangplank) are only offered to that champion.
 public sealed record ItemInfo(int Id, string Name, int Gold, string[] Tags, string Stats, string PlainText, bool Boots,
-    string? Ultimate = null, bool UltimateHaste = false, string? RequiredChampion = null);
+    string? Ultimate = null, bool UltimateHaste = false, string? RequiredChampion = null, int[]? Components = null)
+{
+    // Every component in the recipe tree (Data Dragon "from", recursively), e.g. 暴风之剑 and 长剑 for 无尽之刃.
+    public int[] Parts => Components ?? [];
+}
 
 // Data Dragon champion/item names for one patch, using the NA client Chinese locale.
 // Mode-specific item IDs absent from Data Dragon stay unverified; no prefix stripping or name guessing.
@@ -39,6 +43,7 @@ public sealed partial class DataDragon(SafeDownloader downloader, string root)
         champions.Clear();
         items.Clear();
         completed.Clear();
+        byName = null;
         foreach (var p in c.RootElement.GetProperty("data").EnumerateObject())
         {
             var v = p.Value;
@@ -109,13 +114,36 @@ public sealed partial class DataDragon(SafeDownloader downloader, string root)
         var ultimateHaste = ultimate is not null && (ultimate.Contains("终极技能加速") || ultimate.Contains("终极技能急速"));
         return new(id, v.GetProperty("name").GetString() ?? id.ToString(), total, tags, stats,
             v.TryGetProperty("plaintext", out var pt) ? pt.GetString() ?? "" : "", boots, ultimate, ultimateHaste,
-            v.TryGetProperty("requiredChampion", out var rc) ? rc.GetString() : null);
+            v.TryGetProperty("requiredChampion", out var rc) ? rc.GetString() : null, [.. Recipe(v, data, 0).Distinct()]);
+    }
+
+    static IEnumerable<int> Recipe(JsonElement v, JsonElement data, int depth)
+    {
+        if (depth > 4 || !v.TryGetProperty("from", out var from) || from.ValueKind != JsonValueKind.Array) yield break;
+        foreach (var f in from.EnumerateArray())
+        {
+            if (!int.TryParse(f.GetString(), out var id)) continue;
+            yield return id;
+            if (data.TryGetProperty(id.ToString(), out var sub))
+                foreach (var deeper in Recipe(sub, data, depth + 1)) yield return deeper;
+        }
     }
 
     public IReadOnlyCollection<ItemInfo> CompletedItems => completed.Values;
+    // Mode copies of an item (e.g. 22xxxx/77xxxx in Mayhem) map to the map-12 completed item with the same name,
+    // so a bought item counts as owned whatever ID the Live Client reports. Unknown or ambiguous IDs stay as they are.
+    public int Canonical(int id)
+    {
+        if (completed.ContainsKey(id) || !items.TryGetValue(id, out var name)) return id;
+        byName ??= completed.Values.GroupBy(i => i.Name).Where(g => g.Count() == 1).ToDictionary(g => g.Key, g => g.First().Id);
+        return byName.TryGetValue(name, out var canonical) ? canonical : id;
+    }
+    Dictionary<string, int>? byName;
     public ItemInfo? CompletedItem(int id) => completed.GetValueOrDefault(id);
     // Augments that require or upgrade specific items; empty until loaded from config.
     public AugmentItems AugmentItems { get; set; } = AugmentItems.Empty;
+    // One-of-a-kind item groups (config/item-groups.json); empty until loaded.
+    public ItemGroups ItemGroups { get; set; } = ItemGroups.Empty;
 
     public ItemRef Item(int id) => items.TryGetValue(id, out var name) ? new(id, name, true) : new(id, null, false);
 

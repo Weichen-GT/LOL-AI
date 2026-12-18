@@ -17,6 +17,7 @@ internal sealed class LiveHost : IDisposable
     readonly LiveController controller;
     readonly LiveClient client;
     bool stopped;
+    int fewCardFrames;
 
     // Status text for the host window (header · status, errors, recommendation).
     public event Action<string>? Status;
@@ -47,6 +48,15 @@ internal sealed class LiveHost : IDisposable
         {
             if (!controller.ConfirmChoice(index)) Message?.Invoke($"无法记录第 {index} 张（当前没有打开的选项）。");
         };
+        overlay.ManualPickRequested += (round, index) =>
+        {
+            if (!controller.RecordManual(round, index)) Message?.Invoke($"无法记录第 {round} 轮的第 {index} 张。");
+        };
+        controller.FewCards += (frame, round) =>
+        {
+            // Local diagnostics: a round with fewer than three recognized cards (a card was missed). Kept on this PC only.
+            if (fewCardFrames++ < 6) SaveFrame(frame, Path.Combine(CatalogStore.DefaultRoot, "frames"), $"few-cards-r{round}");
+        };
         overlay.SaveFrameRequested += SaveFrame;
         overlay.ItemsRequested += () => controller.RequestItems(cts.Token);
         overlay.Closed += (_, _) => Stop();
@@ -69,11 +79,15 @@ internal sealed class LiveHost : IDisposable
     void SaveFrame()
     {
         if (controller.LastFrame is not { } frame) { Message?.Invoke("还没有可保存的游戏画面。"); return; }
+        SaveFrame(frame, Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyPictures), "LolAi"), "frame");
+    }
+
+    void SaveFrame(GameFrame frame, string dir, string prefix)
+    {
         try
         {
-            var dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyPictures), "LolAi");
             Directory.CreateDirectory(dir);
-            var path = Path.Combine(dir, $"frame-{DateTime.Now:yyyyMMdd-HHmmss}.png");
+            var path = Path.Combine(dir, $"{prefix}-{DateTime.Now:yyyyMMdd-HHmmss}.png");
             var p = frame.Pixels;
             var bitmap = BitmapSource.Create(p.Width, p.Height, 96, 96, PixelFormats.Bgra32, null, p.Bgra, p.Width * 4);
             var encoder = new PngBitmapEncoder();
@@ -95,7 +109,8 @@ internal sealed class LiveHost : IDisposable
             overlay.Update(state);
             mirror(state);
             var line = $"visible={state.Visible} rect={state.GameRect} round={state.Round} cards={string.Join(",", state.Cards.Select(c => c.Id))} " +
-                $"rec={state.Recommendation} items={string.Join(",", (state.Items ?? []).Select(i => i.Id))} status={state.Status} {state.ItemStatus} | {state.Usage}";
+                $"rec={state.Recommendation} reroll={state.Reroll} items={string.Join(",", (state.Items ?? []).Select(i => i.Id))} boots={state.Boots?.Id}{state.BootsNote} " +
+                $"tactics={state.Tactics} why={state.ItemBasis} manual={state.Manual?.Round}{(state.Manual?.Correction == true ? "c" : "")} {state.Debug} status={state.Status} {state.ItemStatus} | {state.Usage}";
             if (line == lastLine) return;
             lastLine = line;
             try

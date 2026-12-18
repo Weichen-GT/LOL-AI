@@ -98,6 +98,19 @@ internal static class BuildAxesTests
             c.UltimateTags = UltimateTags.Empty;
         });
 
+        await T.Case("augments: decisive rounds answered by rule without a request; close calls go to the model", async () =>
+        {
+            var brand = ChampionProfile.From(["Mage"], 2, 9);
+            var fake = new FakeAiProvider();
+            var analyzer = new AugmentAnalyzer(fake, new AnalyzerOptions());
+            var one = await analyzer.AnalyzeAsync(Ctx("Brand", ["ARAM_CelestialBody", "ARAM_escAPADe", "ARAM_WithHaste"], brand), default);
+            T.Check(one.Result!.Ranking[0] == "ARAM_WithHaste" && fake.Calls == 0 && analyzer.CallsThisSession == 0 && analyzer.RuleAnswers == 1 &&
+                one.Result.RankingBasis.StartsWith("规则：唯一契合"), "only fitting card: no request; " + one.Result.RankingBasis);
+            var sivir = ChampionProfile.From(["Marksman"], 9, 1);
+            await analyzer.AnalyzeAsync(Ctx("Sivir", ["ARAM_CelestialBody", "ARAM_ItsCritical", "ARAM_ThreadtheNeedle"], sivir), default);
+            T.Equal(1, fake.Calls, "two plausible cards: the model decides");
+        });
+
         await T.Case("augments: reroll validation (offered card or empty; absent tolerated)", () =>
         {
             var ctx = Ctx("Sivir", ["ARAM_CelestialBody", "ARAM_ItsCritical"], ChampionProfile.From(["Marksman"], 9, 1));

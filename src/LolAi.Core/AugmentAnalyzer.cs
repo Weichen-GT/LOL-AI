@@ -23,7 +23,7 @@ public sealed record AnalyzerOptions(int MaxOutputTokens = 800, int MaxCallsPerS
     {
         static int Read(string name, int fallback, int min, int max) =>
             int.TryParse(Environment.GetEnvironmentVariable(name), out var v) && v >= min && v <= max ? v : fallback;
-        return new(Read("LOLAI_MAX_OUTPUT_TOKENS", 800, 64, 4000), Read("LOLAI_MAX_CALLS", 12, 0, 200));
+        return new(Read("LOLAI_MAX_OUTPUT_TOKENS", 800, 64, 4000), Read("LOLAI_MAX_CALLS", 24, 0, 200));
     }
 }
 
@@ -128,6 +128,15 @@ public sealed partial class AugmentAnalyzer(IAiProvider provider, AnalyzerOption
                     "相同输入，使用缓存结果（未发送请求）。", AiUsage.Zero));
             }
             if (inflight.TryGetValue(hash, out var running)) return running;
+            // Owner decision (token saving): when the rules leave no real choice, answer locally without a request.
+            if (RuleShortcut(context) is { } rule)
+            {
+                RuleAnswers++;
+                cache[hash] = rule;
+                Touch(hash);
+                return Task.FromResult(new AnalysisOutcome(AnalysisStatus.Completed, hash, context.Revision, rule,
+                    "规则判断（未请求 AI）。", AiUsage.Zero));
+            }
             if (CallsThisSession >= options.MaxCallsPerSession)
                 return Task.FromResult(new AnalysisOutcome(AnalysisStatus.BudgetExhausted, hash, context.Revision, null,
                     $"本局分析次数已达上限（{options.MaxCallsPerSession}）。", AiUsage.Zero));
@@ -137,6 +146,34 @@ public sealed partial class AugmentAnalyzer(IAiProvider provider, AnalyzerOption
             _ = task.ContinueWith(_ => { lock (gate) inflight.Remove(hash); }, TaskScheduler.Default);
             return task;
         }
+    }
+
+    public int RuleAnswers { get; private set; }
+
+    // A decisive case: exactly one card clearly fits and every other card is unrelated or worse — for an
+    // ultimate-priority champion the only card that raises ultimate frequency, otherwise the only card that fits
+    // the build. Special playstyles (combos) always go to the model.
+    public static AnalysisResult? RuleShortcut(AnalysisContext context)
+    {
+        if (context.Options.Length < 2 || context.Combos is { Length: > 0 }) return null;
+        string? basis = null;
+        var prefersUlt = context.PreferenceGuidance?.Contains("大招") == true;
+        if (prefersUlt)
+        {
+            var ranks = context.Options.Select(o => UltimateTags.RankOf(o.Ultimate)).ToArray();
+            if (ranks.Count(r => r == 0) == 1 && ranks.All(r => r == 0 || r >= UltimateTags.Unrelated)) basis = "规则：唯一提升大招频率的选项，其余与大招无关";
+        }
+        else if (context.Options.All(o => o.Fit is not null))
+        {
+            var ranks = context.Options.Select(o => AugmentAxes.RankOf(o.Fit)).ToArray();
+            if (ranks.Count(r => r == AugmentAxes.Fits) == 1 && ranks.All(r => r == AugmentAxes.Fits || r >= AugmentAxes.Unrelated))
+                basis = "规则：唯一契合你构筑的选项，其余无关或不契合";
+        }
+        if (basis is null) return null;
+        var input = context.ToPromptJson();
+        var response = new FakeAiProvider().CompleteAsync(new(Instructions, input, "augment_offline_review", Schema(), 800), default).GetAwaiter().GetResult();
+        if (!TryValidate(response.Text, context, input, out var result, out _) || result is not { Ranking.Length: > 0 }) return null;
+        return result with { RankingBasis = basis };
     }
 
     async Task<AnalysisOutcome> RunAsync(AnalysisContext context, string hash, CancellationToken ct)
