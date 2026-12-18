@@ -44,6 +44,10 @@ if (args.Length >= 1 && args[0] == "--catalog")
     var tagWarnings = new List<string>();
     c.UltimateTags = UltimateTags.Load("config/augment-ultimate.json", c, tagWarnings);
     foreach (var w in tagWarnings) Console.WriteLine("WARN: " + w);
+    var axisWarnings = new List<string>();
+    c.Axes = AugmentAxes.Load("config/augment-axes.json", c, axisWarnings);
+    foreach (var w in axisWarnings) Console.WriteLine("WARN: " + w);
+    Console.WriteLine($"Build axes: {c.Axes.Count}/{c.Augments.Count} augments classified");
     var abilityAugments = c.Augments.Count(AbilityAugments.NeedsSlot);
     Console.WriteLine($"Ultimate tags: {c.UltimateTags.Entries.Count} entries kept; {c.UltimateTags.Entries.Count(e => e.UltimateHaste is not null || e.AbilityHaste is not null)} with verified haste; " +
         $"{abilityAugments} ability augments (某技能), {AbilityAugments.FixedSlotCount} with a fixed slot");

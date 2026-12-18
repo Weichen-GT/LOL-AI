@@ -188,6 +188,7 @@ public sealed class FakeAiProvider : IAiProvider
         var options = new JsonArray();
         var relations = new List<(string Id, UltimateRelation Relation)>();
         var tagged = new List<(string Id, int Rank)>();
+        var fits = new List<(string Id, int Rank)>();
         foreach (var o in root.GetProperty("options").EnumerateArray())
         {
             var effect = o.GetProperty("effect").GetString() ?? "";
@@ -197,6 +198,8 @@ public sealed class FakeAiProvider : IAiProvider
             relations.Add((o.GetProperty("id").GetString()!, ult));
             var label = o.TryGetProperty("ultimate", out var tagNode) && tagNode.ValueKind == JsonValueKind.String ? tagNode.GetString() : null;
             tagged.Add((o.GetProperty("id").GetString()!, UltimateTags.RankOf(label)));
+            var fit = o.TryGetProperty("fit", out var fitNode) && fitNode.ValueKind == JsonValueKind.String ? fitNode.GetString() : null;
+            if (fit is not null) fits.Add((o.GetProperty("id").GetString()!, AugmentAxes.RankOf(fit)));
             options.Add(new JsonObject
             {
                 ["id"] = o.GetProperty("id").GetString(),
@@ -206,6 +209,7 @@ public sealed class FakeAiProvider : IAiProvider
                     : prefersUlt && ult == UltimateRelation.Blocks ? "效果会阻止使用终极技能，与大招频率偏好冲突。"
                     : prefersUlt && ult == UltimateRelation.Affects ? "效果涉及终极技能，与大招频率偏好相关（需核实具体数值）。"
                     : prefersUlt && ult == UltimateRelation.ExcludesUltimate ? "效果只作用于非终极技能，不直接提升大招频率。"
+                    : !prefersUlt && fit is not null ? Clip(fit, 60)
                     : confirmed.Length > 0 ? $"需人工比较与已选「{string.Join("、", confirmed)}」的关系。" : "无已确认的前序海克斯。",
                 ["uncertainty"] = (complete ? "" : "部分数值未知。") + (historyComplete ? "" : "前序选择不完整。") is { Length: > 0 } u ? u : "仅依据目录文本。"
             });
@@ -214,13 +218,25 @@ public sealed class FakeAiProvider : IAiProvider
         // With the ultimate classification (config) use its rank; otherwise fall back to the effect text.
         static int Score(UltimateRelation r) => r switch { UltimateRelation.Affects => 0, UltimateRelation.None => 1, UltimateRelation.ExcludesUltimate => 2, _ => 3 };
         var byTag = tagged.Any(t => t.Rank != UltimateTags.Unrelated);
-        var order = byTag ? tagged : relations.Select(r => (r.Id, Rank: Score(r.Relation))).ToList();
-        var ranked = prefersUlt && order.Select(r => r.Rank).Distinct().Count() > 1;
+        var byFit = !prefersUlt && fits.Count == relations.Count && fits.Select(f => f.Rank).Distinct().Count() > 1;
+        var order = prefersUlt ? (byTag ? tagged : relations.Select(r => (r.Id, Rank: Score(r.Relation))).ToList()) : fits;
+        var ranked = (prefersUlt && order.Select(r => r.Rank).Distinct().Count() > 1) || byFit;
+        // Reroll the worst card when nothing suits: no ultimate-related card once the ultimate direction is set,
+        // or (without that preference) no card that fits or is at least neutral for the champion.
+        var locked = root.TryGetProperty("strategy", out var st) && st.ValueKind == JsonValueKind.String && st.GetString()!.StartsWith("主线：无限大招");
+        string? reroll = null;
+        if (prefersUlt && locked && tagged.Count > 0 && tagged.All(t => t.Rank >= UltimateTags.Unrelated))
+            reroll = tagged.OrderByDescending(t => t.Rank).First().Id;
+        else if (!prefersUlt && fits.Count == relations.Count && fits.Count > 0 && fits.All(f => f.Rank >= AugmentAxes.Unrelated))
+            reroll = fits.OrderByDescending(f => f.Rank).First().Id;
         var result = new JsonObject
         {
             ["options"] = options,
             ["ranking"] = ranked ? new JsonArray([.. order.OrderBy(r => r.Rank).Select(r => (JsonNode)JsonValue.Create(r.Id)!)]) : new JsonArray(),
-            ["rankingBasis"] = ranked ? (byTag ? "规则：按与大招的关系排序（大招频率 > 大招效果 > 无关 > 阻碍）（演示，非 AI）。" : "规则：按效果是否涉及终极技能排序（演示，非 AI）。") : "演示模式：无明确规则差异，不排序。",
+            ["rankingBasis"] = !ranked ? "演示模式：无明确规则差异，不排序。"
+                : byFit ? "规则：按构筑契合度排序（契合 > 通用 > 无关 > 不契合）（非 AI）。"
+                : byTag ? "规则：按与大招的关系排序（大招频率 > 大招效果 > 无关 > 阻碍）（演示，非 AI）。" : "规则：按效果是否涉及终极技能排序（演示，非 AI）。",
+            ["reroll"] = reroll ?? "",
             ["insufficientData"] = !ranked
         };
         return Task.FromResult(new AiResponse(result.ToJsonString(), new(request.Input.Length / 2, 0, 120, 0), null));

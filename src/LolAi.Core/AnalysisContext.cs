@@ -31,11 +31,11 @@ public static class Preferences
 
 // Ultimate: relation to the ultimate (config/augment-ultimate.json), with verified flat haste for projections.
 public sealed record AugmentFact(string Id, string Name, string Rarity, string Effect, bool EffectComplete, int? Round = null,
-    string? Ultimate = null, int UltimateHaste = 0, int AbilityHaste = 0, string? UltimateProjection = null);
+    string? Ultimate = null, int UltimateHaste = 0, int AbilityHaste = 0, string? UltimateProjection = null, string? Fit = null);
 // Kit: passive and Q/W/E/R with short descriptions, so champion-specific augment synergies can be judged.
 // Spells: per-rank cooldown data for the ultimate simulator (not sent to the model); ItemUltimateHaste: from owned items.
 public sealed record ChampionFact(string Key, string? Name, UltimateInfo? Ultimate, ChampionAbility[]? Kit = null,
-    SpellTiming[]? Spells = null, double ItemUltimateHaste = 0)
+    SpellTiming[]? Spells = null, double ItemUltimateHaste = 0, ChampionProfile? Profile = null)
 {
     public const int KitDescriptionLength = 70;
     public string[]? KitLines() => Kit is { Length: > 0 } k
@@ -82,7 +82,7 @@ public sealed record AnalysisContext(
         catalog = CatalogVersion,
         mode = Mode,
         round = Round,
-        champion = new { key = Champion.Key, name = Champion.Name, kit = Champion.KitLines(),
+        champion = new { key = Champion.Key, name = Champion.Name, profile = Champion.Profile?.Summary, kit = Champion.KitLines(),
             ultimate = Champion.Ultimate is { } u ? new
             {
                 name = u.Name, cooldown = u.MaxCharges is null ? u.Cooldown : null, maxCharges = u.MaxCharges,
@@ -106,7 +106,7 @@ public sealed record AnalysisContext(
             complete = HistoryComplete,
             confirmed = Confirmed.Select(c => new { round = c.Round, id = c.Id, name = c.Name, effect = c.Effect, effectComplete = c.EffectComplete, ultimate = c.Ultimate })
         },
-        options = Options.Select(o => new { id = o.Id, name = o.Name, rarity = o.Rarity, effect = o.Effect, effectComplete = o.EffectComplete, ultimate = o.Ultimate, ultimateProjection = o.UltimateProjection }),
+        options = Options.Select(o => new { id = o.Id, name = o.Name, rarity = o.Rarity, effect = o.Effect, effectComplete = o.EffectComplete, ultimate = o.Ultimate, ultimateProjection = o.UltimateProjection, fit = o.Fit }),
         strategy = Strategy,
         preference = PreferenceGuidance,
         combos = Combos is { Length: > 0 } ? Combos : null,
@@ -155,6 +155,7 @@ public sealed record AnalysisContext(
         AugmentFact Option(string id)
         {
             var fact = Fact(id);
+            if (champion.Profile is { } profile && catalog.Axes.Get(id) is { } axes) fact = fact with { Fit = AugmentAxes.Fit(axes, profile).Label };
             if (champion.Spells is not { Length: > 0 } spells || stats?.AbilityHaste is not double ah) return fact;
             var overloadedOnR = abilitySlots?.GetValueOrDefault("Overloaded")?.Slot == "R";
             return fact with { UltimateProjection = UltimateStrategy.Projection(spells, champion.Key, ah, champion.ItemUltimateHaste,

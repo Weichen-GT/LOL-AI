@@ -7,6 +7,7 @@ await CatalogTests.Run();
 await AnalysisTests.Run();
 await AnalysisTests.Scenarios();
 await ItemTests.Run();
+await BuildAxesTests.Run();
 await RecognitionTests.Run();
 await LiveTests.Run();
 Console.WriteLine($"{T.Passed} passed, {T.Failed} failed, {T.Skipped} skipped");

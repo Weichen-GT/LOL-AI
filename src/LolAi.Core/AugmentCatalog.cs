@@ -81,6 +81,7 @@ public sealed class AugmentCatalog
     // Classification of augments by relation to the ultimate; empty until loaded from config.
     public UltimateTags UltimateTags { get; set; } = UltimateTags.Empty;
     public ChampionCombos Combos { get; set; } = ChampionCombos.Empty;
+    public AugmentAxes Axes { get; set; } = AugmentAxes.Empty;
     public string DisplayName(string id) => Get(id)?.Name(Data.PrimaryLocale) ?? id;
 
     // Strict normalized match in the client locale first, then alias locales, then a

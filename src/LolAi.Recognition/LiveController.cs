@@ -26,7 +26,7 @@ public sealed record LiveCard(string Id, string Name, AugmentRarity Rarity, int?
 
 public sealed record LiveViewState(bool Visible, PixelRect? GameRect, string Header, string Status, LiveCard[] Cards,
     string? Recommendation, string? Basis, string[] Warnings, bool Busy, int? Round,
-    ItemPick[]? Items = null, string? ItemStatus = null, string? Usage = null);
+    ItemPick[]? Items = null, string? ItemStatus = null, string? Usage = null, string? Reroll = null);
 
 // MinCards and the vertical band guard against HUD text (tooltips, scoreboard) that happens to
 // match an augment title: the selection screen shows several cards across the middle of the window.
@@ -276,7 +276,7 @@ public sealed class LiveController(ILiveSource source, ILiveView view, Screensho
         }
         var itemUltimateHaste = dataDragon is null ? 0 : self.ItemIds.Select(dataDragon.CompletedItem).OfType<ItemInfo>().Sum(UltimatePlanner.UltimateHaste);
         // Projection runs the simulator (CPU): keep it off the caller's thread.
-        return await Task.Run(() => AnalysisContext.Build(catalog, session.Snapshot(), new ChampionFact(key, champ?.Name, ult, kit, spells, itemUltimateHaste), g.SelfLevel is >= 1 and <= 30 ? g.SelfLevel : null,
+        return await Task.Run(() => AnalysisContext.Build(catalog, session.Snapshot(), new ChampionFact(key, champ?.Name, ult, kit, spells, itemUltimateHaste, dataDragon?.Profile(key)), g.SelfLevel is >= 1 and <= 30 ? g.SelfLevel : null,
             g.Allies.Select(p => p.ChampionKey), g.Enemies.Select(p => p.ChampionKey), items, pref, null, g.SelfStats,
             g.UltimateRank is >= 0 and <= 3 ? g.UltimateRank : null, abilitySlots), ct);
     }
@@ -289,7 +289,11 @@ public sealed class LiveController(ILiveSource source, ILiveView view, Screensho
         if (itemAdvisor is null || dataDragon is null || game?.Self is not { } self || Session is not { } session || !itemTask.IsCompleted) return;
         var snap = session.Snapshot();
         var owned = self.ItemIds.Where(id => dataDragon.CompletedItem(id) is not null).Order();
-        var key = string.Join("|", string.Join(",", game.Enemies.Select(e => e.ChampionKey).Order(StringComparer.Ordinal)),
+        // Enemy completed items matter only when the enemy team is considered (not for ultimate-priority champions).
+        var ignoresEnemies = Preferences.UltimatePriority(preferences.FirstOrDefault(p => p.ChampionKey.Equals(session.ChampionKey, StringComparison.OrdinalIgnoreCase)));
+        var enemies = game.Enemies.OrderBy(e => e.ChampionKey, StringComparer.Ordinal).Select(e => ignoresEnemies ? e.ChampionKey
+            : e.ChampionKey + ":" + string.Join("+", e.ItemIds.Where(id => dataDragon.CompletedItem(id) is not null).Order()));
+        var key = string.Join("|", string.Join(",", enemies),
             string.Join(",", owned), string.Join(",", snap.Confirmed.Select(c => c.Id)));
         if (!force && key == itemKey) return;
         var augmentsChanged = itemKey is null || !itemKey.EndsWith("|" + string.Join(",", snap.Confirmed.Select(c => c.Id)), StringComparison.Ordinal);
@@ -310,12 +314,18 @@ public sealed class LiveController(ILiveSource source, ILiveView view, Screensho
                 try { ult = await dataDragon!.UltimateAsync(championKey, ct); } catch (Exception) when (!ct.IsCancellationRequested) { ult = null; }
                 ultimates[championKey] = ult;
             }
-            TeamMember Member(Player p) => new(p.ChampionKey, dataDragon!.FindChampion(p.ChampionKey)?.Tags ?? []);
+            TeamMember Member(Player p, bool withItems)
+            {
+                var c = dataDragon!.FindChampion(p.ChampionKey);
+                var built = withItems ? p.ItemIds.Select(dataDragon.CompletedItem).OfType<ItemInfo>().ToArray() : [];
+                return new(p.ChampionKey, c?.Tags ?? [], c?.Attack ?? 0, c?.Magic ?? 0,
+                    built.Length == 0 ? null : [.. built.SelectMany(i => i.Tags)], built.Length == 0 ? null : [.. built.Select(i => i.Name)]);
+            }
             var champ = dataDragon!.FindChampion(championKey);
             var augments = snap.Confirmed.Where(c => catalog.Get(c.Id) is not null)
                 .Select(c => AbilityAugments.Fact(catalog, c.Id, abilitySlots)).ToArray();
             var context = ItemAdvisor.BuildContext(catalog.Data.Patch, new ChampionFact(championKey, champ?.Name, ult), champ?.Tags ?? [],
-                g.SelfLevel, g.SelfStats, [.. g.Allies.Select(Member)], [.. g.Enemies.Select(Member)],
+                g.SelfLevel, g.SelfStats, [.. g.Allies.Select(p => Member(p, false))], [.. g.Enemies.Select(p => Member(p, true))],
                 [.. g.Self!.ItemIds.Select(dataDragon.Item)], augments,
                 preferences.FirstOrDefault(p => p.ChampionKey.Equals(championKey, StringComparison.OrdinalIgnoreCase)), dataDragon.CompletedItems, dataDragon.AugmentItems);
             var result = await itemAdvisor!.RecommendAsync(context, ct);
@@ -384,7 +394,7 @@ public sealed class LiveController(ILiveSource source, ILiveView view, Screensho
     {
         var snap = Session?.Snapshot();
         var cards = Array.Empty<LiveCard>();
-        string? recommendation = null, basis = null;
+        string? recommendation = null, basis = null, reroll = null;
         if (snap is { OpenRound: not null })
         {
             var result = outcome?.Revision == snap.Revision ? outcome.Result : null;
@@ -397,13 +407,14 @@ public sealed class LiveController(ILiveSource source, ILiveView view, Screensho
             })];
             if (result is { Ranking.Length: > 0 }) recommendation = catalog.DisplayName(result.Ranking[0]);
             basis = result?.RankingBasis;
+            if (result?.Reroll is { } r && snap.Options.Contains(r)) reroll = catalog.DisplayName(r);
         }
         var self = game?.Self;
         var header = self is null ? "LOL-AI" : $"LOL-AI · {dataDragon?.FindChampion(self.ChampionKey)?.Name ?? self.ChampionKey}" +
             (game?.SelfLevel is int lvl ? $" Lv{lvl}" : "") + (snap is null ? "" : $" · 已记录 {snap.Confirmed.Length} 个海克斯" + (snap.HistoryComplete ? "" : "（不完整）"));
         var extra = outcome?.Result?.Warnings ?? [];
         view.Update(new(frame is { Foreground: true } && Session is not null, frame?.ScreenRect, header, status, cards,
-            recommendation, basis, [.. warnings, .. extra], busy, snap?.OpenRound, itemAdvice?.Picks, itemStatus, UsageSummary()));
+            recommendation, basis, [.. warnings, .. extra], busy, snap?.OpenRound, itemAdvice?.Picks, itemStatus, UsageSummary(), reroll));
     }
 
     public string UsageSummary()

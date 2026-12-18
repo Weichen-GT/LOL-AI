@@ -29,6 +29,7 @@ internal static class ItemTests
         "\"3073\":" + Item("实验海克斯板", 3000, "\"Health\",\"Damage\",\"AttackSpeed\",\"AbilityHaste\"", "<attention>40</attention> 物理攻击<br><attention>450</attention> 生命", passive: "<passive>海克斯充能</passive>获得30终极技能加速。"),
         "\"3118\":" + Item("恶念", 3000, "\"SpellDamage\",\"Mana\",\"AbilityHaste\"", "<attention>90</attention> 魔法攻击", plain: "", passive: "<passive>轻藐</passive>获得20终极技能加速。"),
         "\"2512\":" + Item("猎魔者弩箭", 2800, "\"AttackSpeed\",\"CriticalStrike\",\"NonbootsMovement\"", "<attention>25%</attention> 攻击速度", passive: "<passive>暗夜守望</passive>获得30终极技能加速。"),
+        "\"3033\":" + Item("致死宣告", 3000, "\"Damage\",\"ArmorPenetration\"", "<attention>35</attention> 物理攻击", passive: "<passive>重创</passive>施加40%重创效果。"),
         "\"3599\":" + Item("黑色长矛", 0 + 2500, "\"Damage\",\"CriticalStrike\"", "x", required: "Kalista"),
         "\"3999\":" + Item("峡谷专属", 3000, "\"Damage\"", "x", map12: false),
         "\"223031\":" + Item("无尽之刃", 2500, "\"CriticalStrike\"", "x")) + "}}";
@@ -38,7 +39,7 @@ internal static class ItemTests
           "Ashe":{"key":"22","name":"艾希","title":"寒冰射手","tags":["Marksman","Support"]},
           "Sivir":{"key":"15","name":"希维尔","title":"x","tags":["Marksman"]},
           "Jinx":{"key":"222","name":"金克斯","title":"x","tags":["Marksman"]},
-          "Brand":{"key":"63","name":"布兰德","title":"x","tags":["Mage"]},
+          "Brand":{"key":"63","name":"布兰德","title":"x","tags":["Mage"],"info":{"attack":2,"defense":2,"magic":9,"difficulty":4}},
           "Lux":{"key":"99","name":"拉克丝","title":"x","tags":["Mage","Support"]},
           "Zyra":{"key":"143","name":"婕拉","title":"x","tags":["Mage","Support"]},
           "Malphite":{"key":"54","name":"墨菲特","title":"x","tags":["Tank","Fighter"]},
@@ -84,7 +85,7 @@ internal static class ItemTests
             await T.Case("items: completed-item filter (map 12, legendary, boots; no components, other maps, 6-digit)", () =>
             {
                 var ids = dd.CompletedItems.Select(i => i.Id).Order().ToArray();
-                T.Check(ids.SequenceEqual([2512, 3006, 3031, 3046, 3065, 3071, 3073, 3089, 3118, 3156, 3158, 3599]), string.Join(",", ids) + " (3158 kept: its upgrade is not sold on map 12)");
+                T.Check(ids.SequenceEqual([2512, 3006, 3031, 3033, 3046, 3065, 3071, 3073, 3089, 3118, 3156, 3158, 3599]), string.Join(",", ids) + " (3158 kept: its upgrade is not sold on map 12)");
                 T.Check(dd.CompletedItem(2512) is { UltimateHaste: true, Ultimate: "暗夜守望获得30终极技能加速" }, dd.CompletedItem(2512)!.Ultimate ?? "null");
                 T.Check(dd.CompletedItem(3031)!.Ultimate is null && dd.CompletedItem(3599)!.RequiredChampion == "Kalista", "no ult passive; champion-exclusive flagged");
                 T.Equal("75 物理攻击，25% 暴击机率", dd.CompletedItem(3031)!.Stats, "stats text");

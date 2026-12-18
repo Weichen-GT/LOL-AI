@@ -3,7 +3,8 @@ using System.Text.RegularExpressions;
 
 namespace LolAi.Core;
 
-public sealed record ChampionRef(string Key, int NumericId, string Name, string Title, string[] Tags);
+// Attack/Magic: Data Dragon "info" ratings (0-10), used to tell physical from magic damage champions.
+public sealed record ChampionRef(string Key, int NumericId, string Name, string Title, string[] Tags, int Attack = 0, int Magic = 0);
 // Charge data (per rank 1..3) comes from the champion's CommunityDragon bin for the same patch.
 public sealed record UltimateInfo(string Name, string Cooldown, int? MaxCharges, string Description,
     int[]? ChargesByRank = null, double[]? RechargeByRank = null);
@@ -43,7 +44,8 @@ public sealed partial class DataDragon(SafeDownloader downloader, string root)
             var v = p.Value;
             champions[p.Name] = new(p.Name, int.TryParse(v.GetProperty("key").GetString(), out var n) ? n : 0,
                 v.GetProperty("name").GetString() ?? p.Name, v.TryGetProperty("title", out var t) ? t.GetString() ?? "" : "",
-                v.TryGetProperty("tags", out var tg) ? [.. tg.EnumerateArray().Select(x => x.GetString() ?? "")] : []);
+                v.TryGetProperty("tags", out var tg) ? [.. tg.EnumerateArray().Select(x => x.GetString() ?? "")] : [],
+                Rating(v, "attack"), Rating(v, "magic"));
         }
         var data = i.RootElement.GetProperty("data");
         foreach (var p in data.EnumerateObject())
@@ -54,6 +56,12 @@ public sealed partial class DataDragon(SafeDownloader downloader, string root)
             if (Completed(id, v, data) is { } info) completed[id] = info;
         }
     }
+
+    static int Rating(JsonElement champion, string key) =>
+        champion.TryGetProperty("info", out var info) && info.ValueKind == JsonValueKind.Object &&
+        info.TryGetProperty(key, out var v) && v.TryGetInt32(out var n) ? n : 0;
+
+    public ChampionProfile? Profile(string key) => FindChampion(key) is { } c ? ChampionProfile.From(c.Tags, c.Attack, c.Magic) : null;
 
     // Accepts a stable key ("Ashe"), a raw Live Client key, a numeric ID, or a localized name.
     public ChampionRef? FindChampion(string text)
@@ -85,6 +93,7 @@ public sealed partial class DataDragon(SafeDownloader downloader, string root)
         var boots = tags.Contains("Boots");
         if (tags.Contains("Consumable") || (!boots && total < 2200) || (boots && total < 900)) return null;
         var desc = v.GetProperty("description").GetString() ?? "";
+        if (desc.Contains("重创")) tags = [.. tags, "GrievousWounds"];   // anti-heal (zh_MY wording), not a Data Dragon tag
         var statsMatch = StatsBlock().Match(desc);
         var stats = statsMatch.Success ? Spaces().Replace(HtmlTag().Replace(BreakTag().Replace(statsMatch.Groups[1].Value, "，"), ""), " ").Trim(' ', '，') : "";
         // Ultimate-related passive: the sentence containing "终极技能" (e.g. "获得30终极技能加速。").

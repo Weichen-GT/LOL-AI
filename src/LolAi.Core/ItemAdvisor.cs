@@ -6,7 +6,12 @@ using System.Text.Json.Serialization;
 
 namespace LolAi.Core;
 
-public sealed record TeamMember(string Key, string[] Tags);
+// Attack/Magic: Data Dragon ratings (0 = unknown). ItemTags/ItemNames: the member's completed items, so the
+// rules and the model see what an enemy actually builds (armor stacking, healing, AP or AD).
+public sealed record TeamMember(string Key, string[] Tags, int Attack = 0, int Magic = 0, string[]? ItemTags = null, string[]? ItemNames = null)
+{
+    public string Describe() => $"{Key}({string.Join("/", Tags)})" + (ItemNames is { Length: > 0 } n ? "[" + string.Join(",", n) + "]" : "");
+}
 
 // De-identified input for an item recommendation. Candidates are pre-filtered completed items
 // with their Data Dragon stats (verified numbers); the model must choose among them.
@@ -28,7 +33,7 @@ public sealed record ItemContext(
         level = Level,
         stats = Stats is { } s ? new { abilityHaste = s.AbilityHaste, attackDamage = s.AttackDamage, abilityPower = s.AbilityPower, maxHealth = s.MaxHealth } : null,
         allies = Allies.Select(a => $"{a.Key}({string.Join("/", a.Tags)})"),
-        enemies = Enemies.Select(e => $"{e.Key}({string.Join("/", e.Tags)})"),
+        enemies = Enemies.Select(e => e.Describe()),
         owned = Owned.Select(i => i.Verified ? $"{i.Id}:{i.Name}" : $"{i.Id}:未验证"),
         augments = Augments.Select(a => new { name = a.Name, effect = a.Effect, ultimate = a.Ultimate }),
         augmentItems = AugmentItemNotes is { Length: > 0 } notes ? notes : null,
@@ -60,7 +65,7 @@ public sealed record ItemOutcome(bool Ok, ItemAdvice? Advice, string Message, Ai
 // augments, preference) keeps the prompt small; the provider ranks and explains 3 picks.
 public sealed class ItemAdvisor(IAiProvider provider, int maxCallsPerSession = 8)
 {
-    public const string PromptVersion = "items-v4";
+    public const string PromptVersion = "items-v5";
     public const int Picks = 3, MaxCandidates = 15;
     readonly Dictionary<string, ItemAdvice> cache = new();
     public int CallsThisSession { get; private set; }
@@ -75,6 +80,7 @@ public sealed class ItemAdvisor(IAiProvider provider, int maxCallsPerSession = 8
         "逐一检查已选海克斯效果与候选装备的具体配合（如海克斯按暴击、攻速、生命值、法强或某种技能放大），有明确配合的装备优先。" +
         "只使用输入中的装备属性，不编造数值或胜率；reason 用简体中文不超过 12 字，只写关键原因（如“+20大招急速”）。" +
         "basis 一句话总结思路。信息严重不足时 insufficientData=true。" +
+        "enemies 方括号内是该敌人已完成的装备：据此判断对方实际的物理/魔法伤害、是否堆护甲或魔抗（考虑穿透）、是否有吸血或回复（考虑带“重创”的装备）。" +
         "若输入含 ultimatePlans（玩家决定大招频率优先）：不考虑敌方阵容；3 件推荐依次取自最合适方案中尚未拥有的装备，" +
         "可结合已选海克斯在方案间取舍；basis 说明选了哪套方案及其 projection（只引用输入中的数字）。" +
         "augmentItems 列出已选海克斯要求或强化的装备：任务装备应优先完成，强化装备应优先考虑，除非与偏好明显冲突。";
@@ -109,17 +115,29 @@ public sealed class ItemAdvisor(IAiProvider provider, int maxCallsPerSession = 8
             if (RoleWeights.TryGetValue(championTags[r], out var w))
                 foreach (var (tag, value) in w) weights[tag] = weights.GetValueOrDefault(tag) + value * (r == 0 ? 1 : 0.5);
         if (prefersUltimate) enemies = [];   // owner decision: ultimate-priority builds ignore the enemy composition
-        var enemyMagic = enemies.Count(e => e.Tags.FirstOrDefault() == "Mage");
-        var enemyPhysical = enemies.Count(e => e.Tags.FirstOrDefault() is "Marksman" or "Assassin" or "Fighter");
+        // Enemy damage: each enemy split into magic/physical by its attack/magic ratings (tags when unknown),
+        // pulled toward what its completed items show; tanks count half.
+        double magicThreat = 0, physicalThreat = 0;
+        foreach (var e in enemies)
+        {
+            var share = MagicShare(e);
+            var weight = e.Tags.FirstOrDefault() == "Tank" ? 0.5 : 1;
+            magicThreat += weight * share;
+            physicalThreat += weight * (1 - share);
+        }
+        int ItemCount(params string[] tags) => enemies.Sum(e => e.ItemTags?.Count(tags.Contains) ?? 0);
         var enemyTanks = enemies.Count(e => e.Tags.Contains("Tank"));
         var defensive = championTags.FirstOrDefault() is "Tank" or "Fighter" or "Support" ? 1.5 : 0.75;
-        if (enemyMagic >= 2) weights["SpellBlock"] = weights.GetValueOrDefault("SpellBlock") + defensive * (enemyMagic - 1);
-        if (enemyPhysical >= 3) weights["Armor"] = weights.GetValueOrDefault("Armor") + defensive * (enemyPhysical - 2);
-        if (enemyTanks >= 2)
-        {
-            if (weights.ContainsKey("ArmorPenetration")) weights["ArmorPenetration"] += 1;
-            if (weights.ContainsKey("MagicPenetration")) weights["MagicPenetration"] += 1;
-        }
+        if (magicThreat > 1) weights["SpellBlock"] = weights.GetValueOrDefault("SpellBlock") + defensive * (magicThreat - 1);
+        if (physicalThreat > 2) weights["Armor"] = weights.GetValueOrDefault("Armor") + defensive * (physicalThreat - 2);
+        // Enemy defenses: tanks and stacked armor / magic resist items call for penetration.
+        var armorItems = ItemCount("Armor");
+        var resistItems = ItemCount("SpellBlock");
+        if (weights.ContainsKey("ArmorPenetration")) weights["ArmorPenetration"] += (enemyTanks >= 2 ? 1 : 0) + 0.5 * Math.Max(0, armorItems - 1);
+        if (weights.ContainsKey("MagicPenetration")) weights["MagicPenetration"] += (enemyTanks >= 2 ? 1 : 0) + 0.5 * Math.Max(0, resistItems - 1);
+        // Enemy healing (lifesteal, omnivamp, regeneration items): anti-heal ("重创") items.
+        var healers = enemies.Count(e => e.ItemTags?.Any(t => t is "LifeSteal" or "SpellVamp" or "HealthRegen") == true);
+        if (healers >= 2) weights["GrievousWounds"] = 1.5 + 0.5 * (healers - 2);
         var text = string.Concat(augments.Select(a => a.Effect));
         foreach (var (hint, tag, value) in AugmentHints)
             if (text.Contains(hint)) weights[tag] = weights.GetValueOrDefault(tag) + value;
@@ -139,6 +157,18 @@ public sealed class ItemAdvisor(IAiProvider provider, int maxCallsPerSession = 8
             })
             .Where(x => x.score > 0)
             .OrderByDescending(x => x.score).ThenBy(x => x.i.Gold).ThenBy(x => x.i.Id)];
+    }
+
+    static double MagicShare(TeamMember e)
+    {
+        double share = e.Attack + e.Magic > 0 ? e.Magic / (double)(e.Attack + e.Magic)
+            : e.Tags.FirstOrDefault() switch { "Mage" => 1, "Marksman" or "Assassin" or "Fighter" => 0, _ => 0.5 };
+        if (e.ItemTags is { Length: > 0 } t)
+        {
+            int ap = t.Count(x => x == "SpellDamage"), ad = t.Count(x => x is "Damage" or "CriticalStrike");
+            if (ap + ad > 0) share = (share + ap / (double)(ap + ad)) / 2;
+        }
+        return share;
     }
 
     public static ItemContext BuildContext(string patch, ChampionFact champion, string[] championTags, int? level, ChampionStats? stats,

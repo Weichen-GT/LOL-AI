@@ -192,6 +192,7 @@ internal sealed class LiveOverlay : Window, ILiveView
             content.Children.Add(row);
             var others = s.Cards.Where(c => c != top).OrderBy(c => c.Rank ?? 99).Select(c => c.Name).ToArray();
             if (others.Length > 0) content.Children.Add(Text("其次 " + string.Join(" › ", others), 11.5, Muted, top: 4));
+            if (s.Reroll is { } reroll) content.Children.Add(Text("↻ 都不理想，可重随 " + reroll, 12.5, Warn, bold: true, top: 3));
         }
         else if (s.Cards.Length > 0 || s.Busy)
             content.Children.Add(Text((s.Busy ? "分析中 ⏳ " : "") + string.Join(" · ", s.Cards.Select(c => c.Name)), 13, Ink, top: 0));

@@ -93,6 +93,17 @@ internal sealed class AppServices : IDisposable
         }
         try
         {
+            var axisWarnings = new List<string>();
+            Catalog!.Axes = AugmentAxes.Load(Path.Combine(ConfigDirectory, "augment-axes.json"), Catalog, axisWarnings);
+            // An excerpt lacks most entries: the file then lists many IDs the excerpt does not have.
+            warnings.AddRange(CatalogIsExcerpt ? axisWarnings.Where(w => !w.Contains("不在当前目录")) : axisWarnings);
+        }
+        catch (Exception e) when (e is IOException or InvalidDataException or System.Text.Json.JsonException)
+        {
+            warnings.Add($"构筑分类文件无法读取（{e.Message}）；不给契合度。");
+        }
+        try
+        {
             realm ??= Catalog!.Data.Patch + ".1";
             await DataDragon.LoadAsync(realm, ct);
             ChampionsLoaded = true;
